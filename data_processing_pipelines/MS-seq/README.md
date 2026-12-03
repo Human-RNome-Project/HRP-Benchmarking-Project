@@ -91,6 +91,10 @@ docker run --rm -v "$PWD":/data "$HRP_MS_SEQ_IMAGE" consensus \
 Run `docker run --rm "$HRP_MS_SEQ_IMAGE" --help` for the full usage message, or pass `bash` as the mode for an interactive shell.
 
 
+## Merged tRNA evidence
+
+The image also supports **trna-merged** for new searches and **trna-project** for saved OMS files. See the [merged tRNA workflow](trna_ambiguity/README.md) for the bundled references and how to generate Phase 2 and Figure 6C inputs.
+
 ## Paper Data-Availability
 All analyzed samples are available under https://rnome.jgi.lbl.gov/mass_spectrometry/. Corresponding refrences are available under "Add link when available". Which reference, percursor/product-tolerance and further adaptations to the .ini files were used, is documented in the metadatasheet under https://rnome.jgi.lbl.gov/metadata.html HRP_C. Our pipeline only supports .mzML files, in case of other formats (e.g. .mzXML) we refer to the msconvert function of proteowizard (conda install bioconda::proteowizard or https://proteowizard.sourceforge.io/ or https://github.com/ProteoWizard/pwiz).
 For the MS-seq Analysis following samples were used:

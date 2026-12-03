@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dispatches to one of the three HRP MS-seq pipelines based on the first
+# Dispatches to an HRP MS-seq pipeline based on the first
 # argument, so a single image can process one input file per container run
 # (e.g. one HPC array-job task per mzML/sample folder).
 set -euo pipefail
@@ -13,6 +13,8 @@ Usage: docker run [docker-opts] <image> <mode> [args...]
 Modes:
   rrna        Run the rRNA NASE wrapper (NASE_rRNA/run_rRNA_analysis.py)
   trna        Run the tRNA NASE wrapper (NASE_tRNA/run_tRNA_analysis.py)
+  trna-merged Search mature tRNAs and export merged cluster and site evidence
+  trna-project Project saved NASE OMS files and export Phase 2 and Figure 6C tracks
   consensus   Run the consensus creation pipeline (MS_consensus_creation/consensus_creation_main.py)
 
 Any other first argument is executed as-is (e.g. "bash" for an interactive shell).
@@ -52,6 +54,12 @@ case "$mode" in
         ;;
     trna|tRNA|NASE_tRNA)
         exec python3 "${PIPELINE_ROOT}/NASE_tRNA/run_tRNA_analysis.py" "$@"
+        ;;
+    trna-merged)
+        exec python3 "${PIPELINE_ROOT}/trna_ambiguity/container_pipeline.py" "$@"
+        ;;
+    trna-project)
+        exec python3 "${PIPELINE_ROOT}/trna_ambiguity/phase_exports.py" "$@"
         ;;
     consensus|MS_consensus_creation)
         exec python3 "${PIPELINE_ROOT}/MS_consensus_creation/consensus_creation_main.py" "$@"
