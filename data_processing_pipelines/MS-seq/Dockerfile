@@ -36,6 +36,9 @@ WORKDIR /opt/hrp-ms-seq
 COPY MS_consensus_creation/*.py ./MS_consensus_creation/
 COPY NASE_rRNA/ ./NASE_rRNA/
 COPY NASE_tRNA/ ./NASE_tRNA/
+COPY trna_ambiguity/*.py ./trna_ambiguity/
+COPY trna_ambiguity/reference/ ./trna_ambiguity/reference/
+COPY trna_ambiguity/tests/*.py ./trna_ambiguity/tests/
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 RUN chmod +x /usr/local/bin/entrypoint.sh \
@@ -47,6 +50,9 @@ RUN ln -s /opt/hrp-ms-seq/NASE_rRNA/run_rRNA_analysis.py /usr/local/bin/run_rRNA
     && ln -s /opt/hrp-ms-seq/NASE_tRNA/run_tRNA_analysis.py /usr/local/bin/run_tRNA_analysis \
     && ln -s /opt/hrp-ms-seq/MS_consensus_creation/consensus_creation_main.py /usr/local/bin/ms-consensus
     
+
+RUN PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/hrp-ms-seq/trna_ambiguity \
+    python3 -m unittest discover -s trna_ambiguity/tests
 
 ENTRYPOINT ["entrypoint.sh"]
 CMD ["--help"]

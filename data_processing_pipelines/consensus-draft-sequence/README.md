@@ -68,6 +68,8 @@ All files are in `inputs/`.
 | `ONT_polyARNA_rRNA_combined.filtered.bed` | Filtered ONT direct-RNA calls used for rRNA and polyA analyses. |
 | `ONT_polyARNA_rRNA_tRNA_combined.filtered_rmchrY.bed` | Filtered ONT calls including tRNA, used for MS harmonization and tRNA analyses. |
 
+To regenerate the MS input with merged nuclear tRNA sites, use [the MS-seq tRNA projector](../MS-seq/trna_ambiguity/README.md) with `--phase2-ms-bed` and use its combined BED as `inputs/MS_rRNA_tRNA.bed`. Use Illumina and ONT inputs on the same merged reference and rerun the tRNA threshold grid.
+
 ### External References and Large Files
 
 Certain panel plotting scripts (Step 6) require large genomic references that are 

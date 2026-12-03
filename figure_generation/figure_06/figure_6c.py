@@ -1,4 +1,7 @@
 #%%%
+import argparse
+from pathlib import Path
+
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
@@ -6,18 +9,16 @@ from matplotlib.patches import Patch
 from matplotlib.lines import Line2D
 from matplotlib.colors import to_rgb
 import matplotlib.patches as patches
-from matplotlib import font_manager
 import matplotlib as mpl
 from matplotlib.patches import Rectangle
 from figure_6_helper_functions import MOD_COLORS, align_modification_names
+from sprinzl_projection import normalize, project_sprinzl, read_reference
 
 # Set Arial globally
 mpl.rcParams['font.family'] = 'Arial'
-fonts = [f.name for f in font_manager.fontManager.ttflist]
 
 mpl.rcParams['pdf.fonttype'] = 42 
 mpl.rcParams['svg.fonttype'] = "none"
-print("Arial" in fonts)
 
 
 
@@ -125,7 +126,7 @@ def filter_bedfile_massspec_tRNA(df: pd.DataFrame, chrom:str = None, chromStart:
     return df
 
 
-def get_fragment_coverage(file_names,base,end,tRNAs):
+def get_fragment_coverage(paths, tRNAs, *, score_threshold=0.05):
     fragment_dict = {}
 
     for tRNA in tRNAs:
@@ -133,10 +134,13 @@ def get_fragment_coverage(file_names,base,end,tRNAs):
         fragment_dict[tRNA] = []
     
 
-    for file_name in file_names:
-        df,comment_dict = load_bedrmod_tRNA(base + file_name + end)
+    for path in paths:
+        try:
+            df, _ = load_bedrmod_tRNA(path)
+        except pd.errors.EmptyDataError:
+            continue  # This recording has no reportable tRNA coverage.
         df = remove_base_ends(df)
-        df = filter_bedfile_massspec_tRNA(df, score_threshold=0.05,frequency_threshold=0.1)
+        df = filter_bedfile_massspec_tRNA(df, score_threshold=score_threshold, frequency_threshold=0.1)
         df = transform_tRNA_name(df)
         
         for _, row in df.iterrows():
@@ -152,7 +156,7 @@ def get_fragment_coverage(file_names,base,end,tRNAs):
                 if frag not in fragment_dict[tRNA]:
                     fragment_dict[tRNA].append(frag)
             else:
-                print(f"Warning: tRNA {tRNA} from file {file_name} not in tRNA list. Skipping fragment.")
+                print(f"Warning: tRNA {tRNA} from file {path.name} not in tRNA list. Skipping fragment.")
 
     return fragment_dict
 
@@ -313,10 +317,13 @@ def transform_tRNA_name(df: pd.DataFrame):
 
 def create_data_matrix(positions:list,df_cons:pd.DataFrame, fragments:dict,sprinzl_dict: dict,tRNAs:list,sprinzl_df:pd.DataFrame)->pd.DataFrame:
     # map genomic position -> Sprinzl coordinate
-    df_cons["sprinzl_pos"] = df_cons.apply(
-        lambda r: sprinzl_dict.get(r["chrom"], {}).get(r["chromStart"]),
-        axis=1
-    )
+    df_cons = df_cons.copy()
+    df_cons["sprinzl_pos"] = [str(sprinzl_dict.get(row.chrom, {}).get(row.chromStart, ""))
+                              for row in df_cons.itertuples(index=False)]
+    visible = df_cons["sprinzl_pos"].isin(positions)
+    if not visible.all():
+        print(f"Skipped {(~visible).sum()} site calls without a displayable Sprinzl position.")
+    df_cons = df_cons.loc[visible]
 
     #empty matrix
 
@@ -386,18 +393,17 @@ def cell_to_color(cell_value, mod_colors):
         return mod_colors[cell_value[0]]  # use the modification color
 
 
-def plot_heatmap_header(data_matrix: pd.DataFrame,present_mods:list):
-    print("Present modifications:", present_mods)
-    print(len(present_mods))
+def plot_heatmap_header(data_matrix, present_mods, output, *, show):
     data_matrix.index = data_matrix.index.str.removeprefix('hs_tRNA')
    
 
     # (0,0) = not covered,(0,x)=no sequence ,(1,1) = multi-mapping covered, (1,2) = unique mapping covered, (X,1)= multi-mapping modified, (X,2)= unique-mapping modified
+    colors = {**MOD_COLORS, "ncm5Um": "#D99A36"}
     colour_matrix = np.empty((data_matrix.shape[0], data_matrix.shape[1], 3), dtype=float)
 
     for i in range(data_matrix.shape[0]):
         for j in range(data_matrix.shape[1]):
-            color = cell_to_color(data_matrix.iloc[i, j],MOD_COLORS)
+            color = cell_to_color(data_matrix.iloc[i, j], colors)
             rgb_color = to_rgb(color)
             colour_matrix[i, j] = rgb_color
 
@@ -546,7 +552,7 @@ def plot_heatmap_header(data_matrix: pd.DataFrame,present_mods:list):
     ]
 
     # add one entry per modification color
-    for mod_name, color in MOD_COLORS.items():
+    for mod_name, color in colors.items():
         if mod_name in present_mods:
             legend_elements.append(Patch(facecolor=color, label=mod_name))
 
@@ -584,38 +590,24 @@ def plot_heatmap_header(data_matrix: pd.DataFrame,present_mods:list):
 
 
     plt.tight_layout(pad=0.05)
-    plt.savefig("tRNA_MS_heatmap.svg")
-    plt.show()
+    fig.savefig(output)
+    if show:
+        plt.show()
+    plt.close(fig)
 
 
 def switch_names(df:pd.DataFrame):
     df["name"] = df["name"].replace({"mC?":"mxC","mG?":"mxG","mU?":"mxU","mA?":"mxA"})
     return df
 
-############# Plotting #######################
+LEGACY_BASE = Path("/home/alex/Documents/PHD/RNOME/massspec/final_data/new_sunmission_18_06/raw_tRNA")
+LEGACY_RECORDINGS = ("HRP_C_001_tRNA_003", "HRP_C_008_tRNA_004", "HRP_C_015_tRNA")
+LEGACY_OVERLAY = Path("/home/alex/Documents/PHD/RNOME/Paper/data/tRNA_with_multimap.bed")
+DEFAULT_REFERENCE = (Path(__file__).resolve().parents[2] /
+                     "data_processing_pipelines/MS-seq/trna_ambiguity/reference/merged_reference.fasta")
+OVERLAY_COLUMNS = ("chrom chromStart chromEnd name strand score thickStart thickEnd itemRgb coverage "
+                   "frequency frequency_std score_std multi_mapping overlap_perc overlap").split()
 
-raw_file_names = ["HRP_C_001_tRNA_003","HRP_C_008_tRNA_004","HRP_C_015_tRNA"]
-raw_base = "/home/alex/Documents/PHD/RNOME/massspec/final_data/new_sunmission_18_06/raw_tRNA/" # path to data folder
-end = ".bed"
-
-consensus = "/home/alex/Documents/PHD/RNOME/Paper/data/tRNA_with_multimap.bed" #detailed tRNA cosnensus map including multimapping column
-
-df_cons = pd.read_csv(consensus, sep="\t", comment='#',header=None)
-df_cons.columns =["chrom","chromStart","chromEnd","name","strand","score","thickStart","thickEnd","itemRgb","coverage","frequency","frequency_std","score_std","multi_mapping","overlap_perc","overlap"]
-df_cons = transform_tRNA_name(df_cons)
-
-df_cons = switch_names(df_cons)
-
-tRNAs = df_cons["chrom"].unique().tolist()
-
-# Load sprinzl Excel file
-df_sprinzl = pd.read_excel("tRNA_sprinzl.xlsx", engine="openpyxl")
-df_sprinzl = df_sprinzl[df_sprinzl["tRNA_name"].notna()]
-df_sprinzl = transform_tRNA_name(df_sprinzl)
-df_sprinzl = df_sprinzl[df_sprinzl["tRNA_name"].isin(tRNAs)]
-
-conversion_dict = build_sprinzl_mapping(df_sprinzl)
-coverage_dict = get_fragment_coverage(raw_file_names,raw_base,end,tRNAs)
 
 position_order = [
     "-1", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15",
@@ -630,6 +622,58 @@ position_order = [
     "74", "75", "76"
 ]
 
-data_matrix = create_data_matrix(position_order, df_cons, coverage_dict, conversion_dict, tRNAs,df_sprinzl)
-plot_heatmap_header(data_matrix,df_cons["name"].unique().tolist())
 
+def main():
+    parser = argparse.ArgumentParser(description="Plot the Figure 6C MS tRNA track.")
+    parser.add_argument("--phase3-dir", type=Path, help="Phase 3 directory produced by trna-project or trna-merged")
+    parser.add_argument("--merged-reference", type=Path, default=DEFAULT_REFERENCE,
+                        help="Merged FASTA used for the Phase 3 export (default: bundled RNOME reference)")
+    parser.add_argument("--sprinzl", type=Path, default=Path(__file__).with_name("tRNA_sprinzl.xlsx"))
+    parser.add_argument("--output", type=Path, default=Path("tRNA_MS_heatmap.svg"))
+    args = parser.parse_args()
+    if args.phase3_dir is None:
+        overlay = LEGACY_OVERLAY
+        fragment_paths = [LEGACY_BASE / f"{sample}.bed" for sample in LEGACY_RECORDINGS]
+    else:
+        overlay = args.phase3_dir / "tRNA_with_multimap.bed"
+        fragment_paths = sorted(path for path in args.phase3_dir.glob("*.bed") if path != overlay)
+        if not fragment_paths:
+            parser.error(f"No fragment tracks found in {args.phase3_dir}")
+
+    sites = pd.read_csv(overlay, sep="\t", comment="#", header=None, names=OVERLAY_COLUMNS)
+    sites = switch_names(transform_tRNA_name(sites))
+    workbook = pd.read_excel(args.sprinzl, engine="openpyxl").dropna(subset=["tRNA_name"])
+    workbook = transform_tRNA_name(workbook)
+    if args.phase3_dir is None:
+        clusters = sites["chrom"].unique().tolist()
+        workbook = workbook.loc[workbook["tRNA_name"].isin(clusters)]
+        positions = build_sprinzl_mapping(workbook)
+        coverage = get_fragment_coverage(fragment_paths, clusters)
+    else:
+        reference = read_reference(args.merged_reference)
+        workbook = workbook.loc[workbook["tRNA_name"].isin(reference)].sort_values("tRNAs")
+        clusters = workbook["tRNA_name"].tolist()
+        if len(clusters) != len(reference) or set(clusters) != set(reference):
+            parser.error("Expected one Sprinzl workbook row for every merged FASTA accession.")
+        if unmatched := set(sites["chrom"]) - set(reference):
+            parser.error(f"Site overlay accessions are absent from the reference: {sorted(unmatched)}")
+        ordinal_positions = build_sprinzl_mapping(workbook)
+        positions = {}
+        for _, row in workbook.iterrows():
+            cluster = row["tRNA_name"]
+            columns = list(ordinal_positions[cluster].values())
+            sequence = normalize("".join(str(row[col]) for col in columns))
+            positions[cluster] = project_sprinzl(reference[cluster], sequence, columns)
+        # Phase 3 has already applied the requested q cutoff. When spans
+        # overlap, cluster-specific coverage takes precedence in the matrix.
+        coverage = get_fragment_coverage(fragment_paths, clusters, score_threshold=None)
+        for spans in coverage.values():
+            spans.sort(key=lambda span: span[2])
+    matrix = create_data_matrix(position_order, sites, coverage, positions, clusters, workbook)
+    plotted_sites = sum(isinstance(cell[0], str) for cell in matrix.to_numpy().flat)
+    plot_heatmap_header(matrix, sites["name"].unique().tolist(), args.output, show=args.phase3_dir is None)
+    print(f"Plotted {plotted_sites} modified sites in {len(clusters)} clusters to {args.output}.")
+
+
+if __name__ == "__main__":
+    main()
