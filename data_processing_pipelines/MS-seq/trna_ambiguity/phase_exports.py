@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export Alex's tRNA projections for the RNOME Phase 2 and Figure 6C readers.
+"""Export tRNA mappings, merged frequencies and the RNOme Phase 2 BED.
 
 $Maintainer: Sam Wein $
 $Authors: Sam Wein $
@@ -82,7 +82,7 @@ def contiguous(positions):
         yield start - 1, previous - 1
 
 
-def read_evidence(report):
+def read_evidence(report, *, include_fragments=True):
     accepted = {row['observation_id']: row for row in tsv(report/'spectrum_evidence.tsv')
                 if row['accepted'] == '1'}
     resolved = defaultdict(set)
@@ -92,7 +92,8 @@ def read_evidence(report):
             continue
         obs = row['observation_id']
         pos = int(row['merged_position'])
-        resolved[obs].add(pos)
+        if include_fragments:
+            resolved[obs].add(pos)
         states = json.loads(row['observed_base_and_labels_json'])
         base, label = states[0]
         if label:
@@ -101,6 +102,8 @@ def read_evidence(report):
             q = float(accepted[obs]['psm_q'])
             support[key] = min(q, support.get(key, q))
     fragments = defaultdict(dict)
+    if not include_fragments:
+        return support, fragments
     for row in tsv(report/'individual_mappings.tsv'):
         obs, group = row['observation_id'], row['cluster']
         if row['is_top'] != '1' or obs not in accepted or not group:
@@ -216,24 +219,27 @@ def write_phase2(path, counts, support, labels, cutoff, existing=None):
             'psm_q_cutoff': cutoff})
 
 
-def export_phases(reports, frequencies, output, coordinates, handler, cutoff, existing=None):
+def export_phases(reports, frequencies, output, coordinates, handler, cutoff, existing=None, *, figure6c=False):
     phase2, phase3 = output/'phase2', output/'phase3'
     phase2.mkdir()
-    phase3.mkdir()
+    if figure6c:
+        phase3.mkdir()
     all_support = {}
     all_counts = defaultdict(Counter)
     for sample, report in reports.items():
-        support, fragments = read_evidence(report)
+        support, fragments = read_evidence(report, include_fragments=figure6c)
         for key, q in support.items():
             all_support[key] = min(q, all_support.get(key,q))
         for key, state in frequencies[sample].items():
             all_counts[key].update(state)
-        phase3_fragments(phase3/f'{sample}.bed',fragments,cutoff)
+        if figure6c:
+            phase3_fragments(phase3/f'{sample}.bed',fragments,cutoff)
     labels = load_labels(handler)
     write_phase2(phase2/'MS_tRNA.bed', all_counts, all_support, labels, cutoff)
     if existing is not None:
         write_phase2(phase2/'MS_rRNA_tRNA.bed', all_counts, all_support, labels, cutoff, existing)
-    phase3_sites(phase3/'tRNA_with_multimap.bed', all_counts, all_support, cutoff)
+    if figure6c:
+        phase3_sites(phase3/'tRNA_with_multimap.bed', all_counts, all_support, cutoff)
     write_tsv(output/'merged_site_frequencies_pooled.tsv', FREQUENCY_COLUMNS,
               frequency_rows('all_recordings',all_counts,coordinates))
 
@@ -277,6 +283,8 @@ def reference_arguments(parser):
     parser.add_argument('--position-dict', type=Path, default=REFERENCE/'position_dict.json')
     parser.add_argument('--bed-labels-source', type=Path, default=RENAME_SOURCE)
     parser.add_argument('--phase2-ms-bed', type=Path, help='Replace nuclear tRNA in an existing combined Phase 2 MS BED')
+    parser.add_argument('--figure6c', action='store_true',
+                        help='Also write Figure 6C fragment tracks, site overlay and omission report under phase3/')
 
 
 def project(samples, output, args):
@@ -298,7 +306,8 @@ def project(samples, output, args):
             reports[sample] = stage/'samples'/sample
             summary[sample], frequencies[sample] = report_sample(
                 oms.parent,sample,sequences,mapping,coordinates,args.q_cutoff,oms=oms,report_dir=reports[sample])
-        export_phases(reports,frequencies,stage,coordinates,args.bed_labels_source,args.q_cutoff,args.phase2_ms_bed)
+        export_phases(reports,frequencies,stage,coordinates,args.bed_labels_source,args.q_cutoff,
+                      args.phase2_ms_bed,figure6c=args.figure6c)
         write_tsv(stage/'unassigned_members.tsv', ('member','sequence'), [
             dict(member=member,sequence=sequences[member]) for member in sorted(sequences.keys()-mapping.keys())])
         write_tsv(stage/'uncertain_cca_projections.tsv', ('member','cluster','member_position','supplied_merged_position'), [
@@ -309,11 +318,12 @@ def project(samples, output, args):
                   args.bed_labels_source,reverse,args.phase2_ms_bed,*oms_files]
         (stage/'projection_manifest.json').write_text(json.dumps({
             'q_cutoff':args.q_cutoff,'members':len(sequences),'unassigned_members':len(sequences)-len(mapping),
-            'clusters':len(coordinates.merged),'summary':summary,
+            'clusters':len(coordinates.merged),'figure6c':args.figure6c,'summary':summary,
             'input_sha256':{str(path):sha(path) for path in inputs if path is not None},
             'output_sha256':{str(path.relative_to(stage)):sha(path) for path in sorted(stage.rglob('*')) if path.is_file()}
         }, indent=2)+'\n')
-    print(f'Wrote Phase 2, Figure 6C and mapping reports for {len(samples)} samples in {output}')
+    extra = ' and Figure 6C tracks' if args.figure6c else ''
+    print(f'Wrote Phase 2 and mapping reports{extra} for {len(samples)} samples in {output}')
 
 
 def main():

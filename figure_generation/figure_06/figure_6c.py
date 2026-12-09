@@ -625,7 +625,7 @@ position_order = [
 
 def main():
     parser = argparse.ArgumentParser(description="Plot the Figure 6C MS tRNA track.")
-    parser.add_argument("--phase3-dir", type=Path, help="Phase 3 directory produced by trna-project or trna-merged")
+    parser.add_argument("--phase3-dir", type=Path, help="Phase 3 directory produced by trna-project or trna with --figure6c")
     parser.add_argument("--merged-reference", type=Path, default=DEFAULT_REFERENCE,
                         help="Merged FASTA used for the Phase 3 export (default: bundled RNOME reference)")
     parser.add_argument("--sprinzl", type=Path, default=Path(__file__).with_name("tRNA_sprinzl.xlsx"))

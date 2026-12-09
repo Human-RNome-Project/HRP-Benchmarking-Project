@@ -33,6 +33,8 @@ ENV PATH="/opt/venv/bin:${PATH}"
 RUN pip install --no-cache-dir pandas
 
 WORKDIR /opt/hrp-ms-seq
+ENV CLASSIC_NASE_EXECUTABLE=/opt/OpenMS/bin/NucleicAcidSearchEngine
+COPY nase_runtime.py ./
 COPY MS_consensus_creation/*.py ./MS_consensus_creation/
 COPY NASE_rRNA/ ./NASE_rRNA/
 COPY NASE_tRNA/ ./NASE_tRNA/
@@ -44,6 +46,7 @@ COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh \
     NASE_rRNA/run_rRNA_analysis.py \
     NASE_tRNA/run_tRNA_analysis.py \
+    NASE_tRNA/run_tRNA_classic.py \
     MS_consensus_creation/consensus_creation_main.py
 
 RUN ln -s /opt/hrp-ms-seq/NASE_rRNA/run_rRNA_analysis.py /usr/local/bin/run_rRNA_analysis \

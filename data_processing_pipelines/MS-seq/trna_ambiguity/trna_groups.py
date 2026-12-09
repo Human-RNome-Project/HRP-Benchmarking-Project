@@ -95,7 +95,7 @@ def read_matches(oms, sequences, mapping, *, allow_unassigned=False):
             raise ValueError(f"Invalid OMS database: {oms}")
         types = {row["name"]: (row["id"], bool(row["higher_better"])) for row in connection.execute(
             "SELECT s.id, c.name, s.higher_better FROM ID_ScoreType s JOIN CVTerm c ON c.id=s.cv_term_id")}
-        primary = [s for s in ("MVH score", "hyperscore") if s in types]
+        primary = [s for s in ("MVH score", "hyperscore", "RNA route score") if s in types]
         if len(primary) != 1 or "PSM-level q-value" not in types:
             raise ValueError("Expected one NASE score and PSM-level q-values in OMS")
         score_name = primary[0]
@@ -109,7 +109,18 @@ def read_matches(oms, sequences, mapping, *, allow_unassigned=False):
             if row["score_type_id"] in (score_id, q_id, oligo_q_id):
                 scores[row["parent_id"]][row["score_type_id"]] = row["score"]
         parents = {row["id"]: dict(row) for row in connection.execute("SELECT * FROM ID_ParentSequence")}
-        for parent in parents.values():
+        # Final NeoNASE exports usually drop background parents. If retained,
+        # identify them by the annotation written by NASE, independent of naming.
+        has_meta = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ID_ParentSequence_MetaInfo'"
+        ).fetchone()
+        background_ids = set()
+        if has_meta:
+            background_ids = {row[0] for row in connection.execute(
+                "SELECT parent_id FROM ID_ParentSequence_MetaInfo WHERE name='NASE:background' AND value='true'")}
+        for key, parent in parents.items():
+            if key in background_ids:
+                continue
             if not parent["is_decoy"]:
                 accession = parent["accession"]
                 if accession not in sequences or (not allow_unassigned and accession not in mapping):
@@ -119,7 +130,7 @@ def read_matches(oms, sequences, mapping, *, allow_unassigned=False):
         matches_by_molecule = defaultdict(list)
         for row in connection.execute("SELECT * FROM ID_ParentMatch"):
             parent = parents[row["parent_id"]]
-            if parent["is_decoy"]:
+            if parent["is_decoy"] or row["parent_id"] in background_ids:
                 continue
             accession = parent["accession"]
             start, end = row["start_pos"], row["end_pos"]

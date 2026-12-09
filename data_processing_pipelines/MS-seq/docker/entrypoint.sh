@@ -12,10 +12,17 @@ Usage: docker run [docker-opts] <image> <mode> [args...]
 
 Modes:
   rrna        Run the rRNA NASE wrapper (NASE_rRNA/run_rRNA_analysis.py)
-  trna        Run the tRNA NASE wrapper (NASE_tRNA/run_tRNA_analysis.py)
-  trna-merged Search mature tRNAs and export merged cluster and site evidence
-  trna-project Project saved NASE OMS files and export Phase 2 and Figure 6C tracks
+EOF
+    if [[ -x /opt/neonase/bin/NucleicAcidSearchEngine ]]; then
+        echo "  trna        Run the NeoNASE tRNA workflow (aliases: trna-merged, trna-neonase)"
+    fi
+    cat <<'EOF'
+  trna-classic         Run classic NASE on a supplied tRNA FASTA and write bedRMod
+  trna-merged-classic  Project classic NASE matches onto mature tRNA clusters
+  trna-project Project saved NASE OMS files and export merged evidence and Phase 2 BED
   consensus   Run the consensus creation pipeline (MS_consensus_creation/consensus_creation_main.py)
+
+Add --figure6c to trna, trna-merged-classic or trna-project for Figure 6C tracks.
 
 Any other first argument is executed as-is (e.g. "bash" for an interactive shell).
 
@@ -26,8 +33,8 @@ Examples:
   docker run --rm -v "$PWD":/data image rrna /data/sample.mzML /data/ref.fasta \
       --precursor-tolerance 10 --product-tolerance 20 --output-dir /data/results
 
-  docker run --rm -v "$PWD":/data image trna /data/sample.mzML /data/ref.fasta \
-      --precursor-tolerance 10 --product-tolerance 20 --output-dir /data/results
+  docker run --rm -v "$PWD":/data image trna /data/sample.mzML \
+      --profile 001 --output-dir /data/results
 
   docker run --rm -v "$PWD":/data image consensus \
       --input-folder /data/samples --out-file /data/consensus.bed
@@ -52,10 +59,17 @@ case "$mode" in
     rrna|rRNA|NASE_rRNA)
         exec python3 "${PIPELINE_ROOT}/NASE_rRNA/run_rRNA_analysis.py" "$@"
         ;;
-    trna|tRNA|NASE_tRNA)
+    trna|tRNA|NASE_tRNA|trna-merged|trna-neonase)
+        if [[ ! -x /opt/neonase/bin/NucleicAcidSearchEngine ]]; then
+            echo "$mode requires the NeoNASE image. Build it with ./docker/build-neonase.sh or select trna-classic for classic NASE." >&2
+            exit 2
+        fi
         exec python3 "${PIPELINE_ROOT}/NASE_tRNA/run_tRNA_analysis.py" "$@"
         ;;
-    trna-merged)
+    trna-classic)
+        exec python3 "${PIPELINE_ROOT}/NASE_tRNA/run_tRNA_classic.py" "$@"
+        ;;
+    trna-merged-classic)
         exec python3 "${PIPELINE_ROOT}/trna_ambiguity/container_pipeline.py" "$@"
         ;;
     trna-project)

@@ -3,6 +3,7 @@
 $Maintainer: Sam Wein $
 $Authors: Sam Wein $
 """
+from contextlib import closing
 import csv
 import json
 from pathlib import Path
@@ -15,7 +16,7 @@ import unittest
 from container_pipeline import PROFILES, validate_search_profile
 from merged_sites import load_coordinates
 from phase_exports import REFERENCE
-from trna_groups import load_reference
+from trna_groups import load_reference, read_matches
 
 
 class OMSProjectionTests(unittest.TestCase):
@@ -30,7 +31,7 @@ class OMSProjectionTests(unittest.TestCase):
         self.assertEqual(len(members.keys() - groups.keys()), 9)
         self.assertEqual(len(coordinate_map.merged), 47)
         self.assertEqual(sum(map(len, coordinate_map.uncertain.values())), 3)
-        for profile in PROFILES.glob("*.ini"):
+        for profile in (PROFILES / "classic").glob("*.ini"):
             if profile.name != "decoy_database.ini":
                 with self.subTest(profile=profile.name):
                     validate_search_profile(profile)
@@ -56,7 +57,7 @@ class OMSProjectionTests(unittest.TestCase):
             positions = root / "positions.json"
             positions.write_text(json.dumps({member: dict(enumerate((1, 2, 3), 1)) for member in ("A", "B")}))
             oms = root / "search.oms"
-            with sqlite3.connect(oms) as connection:
+            with closing(sqlite3.connect(oms)) as connection, connection:
                 connection.executescript("""
                     CREATE TABLE CVTerm (id, name);
                     INSERT INTO CVTerm VALUES (1, 'MVH score'), (2, 'PSM-level q-value');
@@ -83,10 +84,13 @@ class OMSProjectionTests(unittest.TestCase):
 
             cli = REFERENCE.parent / "phase_exports.py"
             out = root / "results"
-            subprocess.run([sys.executable, str(cli), "--input", f"example={oms}", "--output-dir", str(out),
-                            "--reference-fasta", str(members), "--member-to-group", str(groups),
-                            "--merged-reference", str(merged), "--position-dict", str(positions)],
-                           check=True, capture_output=True, text=True)
+            command = [sys.executable, str(cli), "--input", f"example={oms}",
+                       "--reference-fasta", str(members), "--member-to-group", str(groups),
+                       "--merged-reference", str(merged), "--position-dict", str(positions)]
+            default = subprocess.run([*command, "--output-dir", str(out)],
+                                     check=True, capture_output=True, text=True)
+            self.assertNotIn("Figure 6C", default.stdout)
+            self.assertFalse((out / "phase3").exists())
             with (out / "merged_site_frequencies_pooled.tsv").open() as stream:
                 site = next(csv.DictReader(stream, delimiter="\t"))
             self.assertEqual(site["eligible_observations"], "2")
@@ -99,5 +103,42 @@ class OMSProjectionTests(unittest.TestCase):
             self.assertEqual(spectra["second"]["cluster_status"], "ambiguous_with_unassigned")
             self.assertEqual(spectra["second"]["site_status"], "cluster_unresolved")
             self.assertTrue((out / "phase2/MS_tRNA.bed").is_file())
-            self.assertTrue((out / "phase3/example.bed").is_file())
-            self.assertTrue((out / "phase3/tRNA_with_multimap.bed").is_file())
+            figure = root / "figure"
+            optional = subprocess.run([*command, "--figure6c", "--output-dir", str(figure)],
+                                      check=True, capture_output=True, text=True)
+            self.assertIn("Figure 6C", optional.stdout)
+            standard_manifest = json.loads((out / "projection_manifest.json").read_text())
+            figure_manifest = json.loads((figure / "projection_manifest.json").read_text())
+            self.assertFalse(standard_manifest["figure6c"])
+            self.assertTrue(figure_manifest["figure6c"])
+            self.assertEqual(standard_manifest["summary"], figure_manifest["summary"])
+            standard_files = standard_manifest["output_sha256"]
+            figure_files = figure_manifest["output_sha256"]
+            self.assertEqual(set(figure_files) - set(standard_files), {
+                "phase3/example.bed", "phase3/tRNA_with_multimap.bed",
+                "phase3/figure6c_omitted_mixed_base_sites.tsv"})
+            for name, digest in standard_files.items():
+                self.assertEqual(digest, figure_files[name], name)
+
+            # Percolator q-values apply to winners; native route scores decide
+            # within-spectrum ties. Annotated background parents are ineligible.
+            with closing(sqlite3.connect(oms)) as connection, connection:
+                connection.executescript("""
+                    UPDATE CVTerm SET name='RNA route score' WHERE id=1;
+                    INSERT INTO CVTerm VALUES (3,'percolator:score');
+                    INSERT INTO ID_ScoreType VALUES (3,3,1);
+                    INSERT INTO ID_ParentSequence VALUES (4,'BG_reference','ACG',0);
+                    INSERT INTO ID_ParentMatch VALUES (4,1,0,2);
+                    CREATE TABLE ID_ParentSequence_MetaInfo (parent_id,name,data_type_id,value);
+                    INSERT INTO ID_ParentSequence_MetaInfo VALUES (4,'NASE:background',1,'true');
+                """)
+            seq, mapping, _, _ = load_reference(members, groups, allow_unassigned=True)
+            records, score, higher = read_matches(oms, seq, mapping, allow_unassigned=True)
+            self.assertEqual(score, "RNA route score")
+            self.assertTrue(higher)
+            self.assertEqual(len(records), 4)
+            self.assertEqual({m["member"] for r in records for m in r["mappings"]}, set(seq))
+            with closing(sqlite3.connect(oms)) as connection, connection:
+                connection.execute("DELETE FROM ID_ParentSequence_MetaInfo")
+            with self.assertRaisesRegex(ValueError, "BG_reference"):
+                read_matches(oms, seq, mapping, allow_unassigned=True)

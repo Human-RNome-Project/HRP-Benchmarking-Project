@@ -6,18 +6,14 @@ The script in this folder is the rRNA analogue of the tRNA workflow and is desig
 
 
 ## Installation
-A conda package will be available soon. For now use the provided [`Dockerfile`](Dockerfile). 
 
-**Build the docker container:**
-```bash
-    docker build -t hrp-ms-seq:latest .
-```
+Build the [classic image](../Dockerfile) from the parent MS-seq directory with `docker build -t hrp-ms-seq:local .`. The [enhanced image](../trna_ambiguity/README.md#neonase-trna-container) also runs this classic command.
 
 ## Input data
 The workflow expects:
 
 - an input `.mzML` file containing your MS-seq data
-- a FASTA sequence file for the target RNA species. Needs to have U instead of .
+- a FASTA sequence file for the target RNA species. Use U in place of T.
 - configuration files in this folder:
   - `decoy_database.ini`
   - `NASE.ini`
@@ -26,18 +22,14 @@ The workflow expects:
 
 ### Usage
 
-**main pipeline**
+The `rrna` command runs classic NASE with `NASE.ini`, which matches `HRP_C_001_1.ini` (15 and 14 ppm for precursor and fragment tolerances, respectively). It uses the bundled RNA decoy profile and ChEBI mapping.
+
 ```bash
-docker run --rm -v "$PWD":/data hrp-ms-seq:latest rrna \
-    <input.mzML> \
-    <input.fasta> \
-    --precursor-tolerance <precursor-tolerance> \
-    --product-tolerance <product-tolerance> \
-    --output-dir <./results> \
-    --decoy-ini /data/decoy_database.ini \
-    --nase-ini /data/NASE.ini \
-    --chebi-mapping /data/ChEBI_ID_RNA_mods_compatible.csv
+docker run --rm -v "$PWD":/data hrp-ms-seq:local rrna \
+    /data/sample.mzML /data/ref.fasta --output-dir /data/results
 ```
+
+Select another rRNA acquisition with `--nase-ini /opt/hrp-ms-seq/NASE_rRNA/HRP_C_005_4.ini`, for example.
 
 ### Arguments
 
@@ -45,8 +37,8 @@ docker run --rm -v "$PWD":/data hrp-ms-seq:latest rrna \
 |---|---|---|
 | `mzml` | Yes | Input mzML file containing the MS data. |
 | `fasta` | Yes | RNA FASTA reference used for the search. Needs to have U instead of T |
-| `--precursor-tolerance` | Yes | Precursor mass tolerance in ppm. |
-| `--product-tolerance` | Yes | Product/fragment ion mass tolerance in ppm. |
+| `--precursor-tolerance` | No | Precursor mass tolerance in ppm. |
+| `--product-tolerance` | No | Product/fragment ion mass tolerance in ppm. |
 | `--output-dir` | Yes | Directory where the result `.bedrmod` file will be written. |
 | `--decoy-ini` | No | Custom DecoyDatabase INI file. Defaults to `decoy_database.ini`. |
 | `--nase-ini` | No | Custom NucleicAcidSearchEngine INI file. Defaults to `NASE.ini`. |
