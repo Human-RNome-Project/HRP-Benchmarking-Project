@@ -60,6 +60,14 @@ Use `--phase2-ms-bed /data/previous_MS_rRNA_tRNA.bed` to also write a combined P
 
 A cluster-specific spectrum has all its best target placements in one assigned cluster. An unassigned placement can prevent that assignment and remains in the individual mappings. For a merged site to contribute to the frequency denominator, the placements must agree on the merged position, fragment offset, member base, and presence or absence of a modification. Each spectrum contributes at most once to a site. When placements disagree on the modification label but agree on its presence, the report counts the modification once and flags the label ambiguity. The frequency is the observed fraction of eligible spectra carrying a modification.
 
+### Fragment coverage and modification localization
+
+A spectrum covers a residue when its tied placements agree on the projected coordinate, fragment offset and member base. If the placements disagree only on modification presence, the residue still contributes to fragment coverage. It contributes to neither the numerator nor the denominator of the site frequency. A true gap in the merged reference splits coverage into separate segments. Alternative clusters remain visible in the multimapper tracks.
+
+For the original oligo length, subtract `start_0based` from `end_exclusive` in `individual_mappings.tsv` for each placement. Phase 2 BED intervals describe sites. Phase 3 fragment bounds describe contiguous spans on the merged reference and can be shorter than the original molecule.
+
+To regenerate corrected tracks from an earlier run, use `trna-project --figure6c` with the saved OMS files and a new output directory. No new search is required.
+
 ## Render Figure 6C
 
 First export the tracks with `trna-project --figure6c` as shown above. From the repository root, use the figure environment with pandas, NumPy, Matplotlib, and openpyxl installed.

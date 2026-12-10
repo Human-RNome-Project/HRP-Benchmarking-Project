@@ -82,18 +82,26 @@ def contiguous(positions):
         yield start - 1, previous - 1
 
 
+def supports_fragment_coverage(status):
+    """The placements agree on the coordinate, fragment offset and member base."""
+    return status in {'resolved', 'resolved_presence_ambiguous_label',
+                      'ambiguous_modification_presence'}
+
+
 def read_evidence(report, *, include_fragments=True):
     accepted = {row['observation_id']: row for row in tsv(report/'spectrum_evidence.tsv')
                 if row['accepted'] == '1'}
-    resolved = defaultdict(set)
+    covered = defaultdict(set)
     support = {}
     for row in tsv(report/'site_observations.tsv'):
-        if not row['site_status'].startswith('resolved'):
-            continue
         obs = row['observation_id']
         pos = int(row['merged_position'])
-        if include_fragments:
-            resolved[obs].add(pos)
+        # A localization tie can cover a residue without establishing whether
+        # it is modified. Only the latter decision gates modification support.
+        if include_fragments and supports_fragment_coverage(row['site_status']):
+            covered[obs].add(pos)
+        if not row['site_status'].startswith('resolved'):
+            continue
         states = json.loads(row['observed_base_and_labels_json'])
         base, label = states[0]
         if label:
@@ -113,7 +121,7 @@ def read_evidence(report, *, include_fragments=True):
                          + len(json.loads(evidence['unassigned_members_json'])))
         projected = json.loads(row['usable_merged_positions_json'])
         positions = [pos for pos in projected if pos is not None
-                     and (mapping_count > 1 or pos in resolved[obs])]
+                     and (mapping_count > 1 or pos in covered[obs])]
         # Split each placement separately so overlaps between different possible
         # placements never turn into a longer claimed contiguous fragment.
         anchors = dict(zip(projected, row['reference_fragment'], strict=True))
@@ -136,6 +144,7 @@ def phase3_fragments(path, fragments, cutoff):
         'coverage': 'accepted spectra for this projected fragment segment',
         'frequency': '100 marks fragment coverage in this Figure 6C track',
         'frag_bounds': '0-based inclusive, as consumed by Figure 6C; gaps split segments',
+        'coverage_policy': 'modification localization ties retain backbone coverage; segment spans are not molecular lengths',
         'multi_mapping': 'possible clusters plus unassigned members; 1 means cluster-specific',
         'psm_q_cutoff': cutoff})
 
