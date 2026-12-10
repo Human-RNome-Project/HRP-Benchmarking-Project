@@ -2,7 +2,7 @@
 
 This directory contains the pipeline modules used to process MS-seq data and identify post-transcriptional RNA modifications across the RNA biotypes rRNA and tRNA. In contrast to the other methods MS-seq technology was not used to analyze poly(A) RNA sequences. With the current technology, the analyzed fragments are too small to align them truthfully to big references, like the whole human transcriptome.
 
-The MS-seq image runs classic NASE for rRNA and NeoNASE for tRNA. The classic fragment-level bedRMod files feed the MS consensus command. For tRNA, pool the NeoNASE OMS files to create the Phase 2 input. Add `--figure6c` to export the Figure 6C tracks as well.
+The MS-seq image runs classic NASE for rRNA and NeoNASE for tRNA. Both workflows produce per-recording fragment bedRMod files for the consensus command. For tRNA, coordinates refer to the merged clusters. Figure 6C tracks are optional.
 
 ## Overall Pipeline Architecture
 
@@ -15,7 +15,7 @@ graph TD
     A --> F["trna (NeoNASE)"]
     F --> G["Per-recording matches (.oms)"]
     G --> H["trna-project"]
-    H --> I["Phase 2 MS BED and merged evidence"]
+    H --> C
     H -.->|--figure6c| J["Figure 6C tracks"]
 ```
 
@@ -65,15 +65,15 @@ docker run --rm --network none -v "$PWD":/data "$HRP_MS_SEQ_IMAGE" trna \
 | Command | Search engine | Settings and outputs |
 | --- | --- | --- |
 | [`rrna`](NASE_rRNA/README.md) | Classic NASE | Defaults to `NASE_rRNA/NASE.ini` (001, 15/14 ppm). Writes fragment bedRMod. |
-| [`trna`](NASE_tRNA/README.md) | NeoNASE | Defaults to `NASE_tRNA/NASE.ini` (001, 10/10 ppm). Use `--profile 008` or `--profile 015` for the other acquisitions. Writes OMS, mapping reports, merged frequencies and the Phase 2 BED. |
-| [`trna-project`](trna_ambiguity/README.md#pool-saved-recordings) | Reads saved OMS files | Pools the member-level matches on the merged reference. Add `--figure6c` for Phase 3 tracks. |
+| [`trna`](NASE_tRNA/README.md) | NeoNASE | Defaults to `NASE_tRNA/NASE.ini` (001, 10/10 ppm). Use `--profile 008` or `--profile 015` for the other acquisitions. Writes OMS and `projection/<sample>.bedrmod`. |
+| [`trna-project`](trna_ambiguity/README.md#convert-saved-recordings) | Reads saved OMS files | Exports a separate merged bedRMod per recording. Add `--figure6c` for optional plot tracks. |
 | `trna-classic` | Classic NASE | Earlier tRNA workflow with a supplied FASTA. Uses `NASE_tRNA/classic/NASE.ini` and writes fragment bedRMod. |
 | `trna-merged-classic` | Classic NASE | Uses the 260-member mature reference. Use `--min-coverage 0` for the classic merged benchmark. |
-| [`consensus`](MS_consensus_creation/README.md) | Reads classic bedRMod | Writes consensus and statistics BEDs for the supplied samples. |
+| [`consensus`](MS_consensus_creation/README.md) | Reads fragment bedRMod | Writes consensus and statistics BEDs for the supplied samples. |
 
 The command selects the search engine. The classic INIs use 80% backbone coverage. The NeoNASE presets disable that cutoff. Tolerances are precursor/fragment in ppm. Both engines use the RNase-aware DecoyDatabase with an RNA profile.
 
-`trna-merged` and `trna-neonase` are aliases for `trna`. Use a separate output directory per recording and pool saved OMS files with [these instructions](trna_ambiguity/README.md). The default tRNA command uses the bundled mature reference. For the earlier two-positional-argument workflow with a standalone FASTA, use `trna-classic`.
+`trna-merged` and `trna-neonase` are aliases for `trna`. Use a separate output directory per recording and convert saved OMS files with [these instructions](trna_ambiguity/README.md). The default tRNA command uses the bundled mature reference. For the earlier two-positional-argument workflow with a standalone FASTA, use `trna-classic`.
 
 ### Classic image
 

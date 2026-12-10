@@ -36,6 +36,7 @@ WORKDIR /opt/hrp-ms-seq
 ENV CLASSIC_NASE_EXECUTABLE=/opt/OpenMS/bin/NucleicAcidSearchEngine
 COPY nase_runtime.py ./
 COPY MS_consensus_creation/*.py ./MS_consensus_creation/
+COPY MS_consensus_creation/tests/*.py ./MS_consensus_creation/tests/
 COPY NASE_rRNA/ ./NASE_rRNA/
 COPY NASE_tRNA/ ./NASE_tRNA/
 COPY trna_ambiguity/*.py ./trna_ambiguity/
@@ -54,6 +55,7 @@ RUN ln -s /opt/hrp-ms-seq/NASE_rRNA/run_rRNA_analysis.py /usr/local/bin/run_rRNA
     && ln -s /opt/hrp-ms-seq/MS_consensus_creation/consensus_creation_main.py /usr/local/bin/ms-consensus
     
 
+RUN PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s MS_consensus_creation/tests
 RUN PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/hrp-ms-seq/trna_ambiguity \
     python3 -m unittest discover -s trna_ambiguity/tests
 

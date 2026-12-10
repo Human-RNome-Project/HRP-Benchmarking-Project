@@ -6,6 +6,7 @@ $Authors: Sam Wein $
 import unittest
 
 from container_pipeline import overrides, parser
+from phase_exports import figure_cutoff
 
 
 class ContainerInterfaceTests(unittest.TestCase):
@@ -20,6 +21,13 @@ class ContainerInterfaceTests(unittest.TestCase):
         self.assertEqual(args.q_cutoff, 0)
         self.assertEqual(overrides(args), ["-precursor:mass_tolerance", "0.0", "-precursor:mass_tolerance_unit", "ppm",
                          "-fragment:mass_tolerance", "0.0", "-fragment:mass_tolerance_unit", "ppm", "-threads", "0"])
+
+    def test_q_cutoff_only_applies_to_optional_figure(self):
+        self.assertIsNone(figure_cutoff(self.parse()))
+        self.assertEqual(figure_cutoff(self.parse("--figure6c")), .05)
+        self.assertEqual(figure_cutoff(self.parse("--figure6c", "--q-cutoff", "0")), 0)
+        with self.assertRaisesRegex(ValueError, "requires --figure6c"):
+            figure_cutoff(self.parse("--q-cutoff", ".05"))
 
     def test_custom_parameters_pass_through_with_declared_units(self):
         args = self.parse("--threads", "7", "--precursor-tolerance", "9.25", "--product-tolerance", "12.5")

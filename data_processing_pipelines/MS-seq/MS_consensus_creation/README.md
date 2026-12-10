@@ -23,6 +23,7 @@ docker run --rm -v "$PWD":/data hrp-ms-seq:latest consensus \
     [--min-samples INT] \
     [--q-score FLOAT] \
     [--freq FLOAT] \
+    [--norm-spectral-count FLOAT] \
     [--min-overlap INT] \
     [--unique-mapping | --no-unique-mapping] \
     [--tRNA]
@@ -38,9 +39,12 @@ docker run --rm -v "$PWD":/data hrp-ms-seq:latest consensus \
 | `--min-samples` | `1` | Minimum number of samples covering a modification site required for accepting it into the consensus. |
 | `--q-score` | `0.05` | Score/q-value threshold used for filtering. |
 | `--freq` | `10` | Frequency threshold used for filtering. |
+| `--norm-spectral-count` | `0` | Keep per-sample rows at or above this normalized spectral count. Zero keeps all counts. |
 | `--min-overlap` | `100` | Minimum percentage of samples that must have a modification at a specific site for it to be included in the final consensus. |
 | `--unique-mapping` / `--no-unique-mapping` | `--unique-mapping` | Whether to require unique mapping during filtering. |
 | `--tRNA` | off | Treat samples as tRNA data (applies `remove_base_ends` before merging). |
+
+For each sample, the normalized spectral count is `100 × spectral_count / (Q3 + 1.5 × (Q3 − Q1))`, using the quartiles of the merged counts in that sample. Values can exceed 100. The pipeline applies this minimum before calculating sample overlap.
 
 ### Examples
 

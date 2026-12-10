@@ -68,10 +68,6 @@ def load_reference(fasta, member_to_group, group_to_members=None, *, allow_unass
     return sequences, mapping, dict(groups), aliases
 
 
-def json_cell(values):
-    return json.dumps(values, separators=(",", ":"), ensure_ascii=False)
-
-
 def write_tsv(path, columns, rows):
     with Path(path).open("w", newline="") as output:
         writer = csv.DictWriter(output, fieldnames=columns, delimiter="\t", lineterminator="\n")
@@ -93,6 +89,8 @@ def read_matches(oms, sequences, mapping, *, allow_unassigned=False):
     try:
         if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise ValueError(f"Invalid OMS database: {oms}")
+        if not connection.execute("SELECT 1 FROM ID_ObservationMatch LIMIT 1").fetchone():
+            return [], None, True
         types = {row["name"]: (row["id"], bool(row["higher_better"])) for row in connection.execute(
             "SELECT s.id, c.name, s.higher_better FROM ID_ScoreType s JOIN CVTerm c ON c.id=s.cv_term_id")}
         primary = [s for s in ("MVH score", "hyperscore", "RNA route score") if s in types]
@@ -147,9 +145,17 @@ def read_matches(oms, sequences, mapping, *, allow_unassigned=False):
                    JOIN ID_IdentifiedMolecule i ON i.id=m.identified_molecule_id
                    JOIN ID_Observation o ON o.id=m.observation_id
                    ORDER BY o.id, m.id"""
+        intensities = {}
+        if connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ID_Observation_MetaInfo'"
+        ).fetchone():
+            intensities = {obs: float(value) for obs, value in connection.execute(
+                "SELECT parent_id, value FROM ID_Observation_MetaInfo WHERE name='precursor_intensity'"
+            ) if value is not None}
         records = []
         for row in connection.execute(query):
             record = dict(row)
+            record["precursor_intensity"] = intensities.get(record["observation_id"], 1.0)
             record["mappings"] = sorted(matches_by_molecule[record["molecule_id"]],
                                          key=lambda p: (p["group"] or "", p["member"], p["start"], p["end"]))
             if not record["mappings"]:

@@ -14,12 +14,12 @@ Modes:
   rrna        Run the rRNA NASE wrapper (NASE_rRNA/run_rRNA_analysis.py)
 EOF
     if [[ -x /opt/neonase/bin/NucleicAcidSearchEngine ]]; then
-        echo "  trna        Run the NeoNASE tRNA workflow (aliases: trna-merged, trna-neonase)"
+        echo "  trna        Write merged fragment bedRMod with NeoNASE (aliases: trna-merged, trna-neonase)"
     fi
     cat <<'EOF'
   trna-classic         Run classic NASE on a supplied tRNA FASTA and write bedRMod
   trna-merged-classic  Project classic NASE matches onto mature tRNA clusters
-  trna-project Project saved NASE OMS files and export merged evidence and Phase 2 BED
+  trna-project Write one merged fragment bedRMod per saved NASE OMS file
   consensus   Run the consensus creation pipeline (MS_consensus_creation/consensus_creation_main.py)
 
 Add --figure6c to trna, trna-merged-classic or trna-project for Figure 6C tracks.

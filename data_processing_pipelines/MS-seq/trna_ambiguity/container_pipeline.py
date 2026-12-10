@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 
 import neonase
 from merged_sites import load_coordinates
-from phase_exports import REFERENCE, project, reference_arguments, sha, valid_sample
+from phase_exports import REFERENCE, figure_cutoff, project, reference_arguments, sha, valid_sample
 from trna_groups import load_reference, validate_cutoff
 
 
@@ -37,8 +37,6 @@ INPUT_FILES = {
     "chebi_mapping": "chebi_mapping.csv",
     "merged_reference": "merged_reference.fasta",
     "position_dict": "position_dict.json",
-    "bed_labels_source": "renaming_functions.py",
-    "phase2_ms_bed": "phase2_MS_input.bed",
 }
 
 
@@ -57,7 +55,7 @@ def thread_count(value):
 
 
 def parser(*, enhanced=False):
-    description = ("Run NeoNASE on mature tRNAs and export mappings, merged frequencies and the Phase 2 BED."
+    description = ("Run NeoNASE on mature tRNAs and write merged fragment bedRMod."
                    if enhanced else "Run classic NASE and project mature tRNA matches.")
     result = argparse.ArgumentParser(description=description)
     result.add_argument("mzml", type=Path)
@@ -77,15 +75,9 @@ def parser(*, enhanced=False):
     else:
         result.add_argument("--nase-ini", type=Path, default=PROFILES / "classic/NASE.ini")
     result.add_argument("--decoy-ini", type=Path, default=PROFILES / "decoy_database.ini")
-    if enhanced:
-        result.set_defaults(chebi_mapping=None)
-    else:
-        result.add_argument("--chebi-mapping", type=Path, default=PROFILES / "ChEBI_ID_RNA_mods_compatible.csv")
     result.add_argument("--precursor-tolerance", type=nonnegative_float, metavar="PPM")
     result.add_argument("--product-tolerance", type=nonnegative_float, metavar="PPM")
     result.add_argument("--threads", type=thread_count, help="Override threads; omitted uses the INI")
-    result.add_argument("--q-cutoff", type=validate_cutoff, default=0.05,
-                        help="PSM q cutoff for the projected report (default: 0.05)")
     result.add_argument("--resume", action="store_true", help="Resume this exact input/settings combination")
     return result
 
@@ -134,12 +126,13 @@ def validate_search_profile(path, *, enhanced=False):
     parameters = {item.attrib["name"]: item.attrib["value"] for item in items}
     if float(parameters.get("cutoff", "1")) != 1:
         raise ValueError(f"{mode} requires fdr:cutoff=1 to retain top-score ties. "
-                         "Use --q-cutoff to filter the projected report.")
+                         "Use consensus --q-score to filter merged bedRMod.")
     if not parameters.get("decoy_pattern"):
         raise ValueError(f"{mode} requires NASE target-decoy q-values. Set fdr:decoy_pattern in the profile.")
 
 
 def search(args):
+    figure_cutoff(args)
     out = args.output_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
     directory = os.open(out, os.O_RDONLY)
@@ -204,7 +197,7 @@ def _search(args, out):
         "search_overrides": command_overrides,
         "executables": {path: sha(Path(path)) for path in (nase, decoy)},
         "code_sha256": {name: sha(PACKAGE / name) for name in (
-            "container_pipeline.py", "trna_groups.py", "merged_sites.py", "phase_exports.py")},
+            "container_pipeline.py", "trna_groups.py", "merged_sites.py", "phase_exports.py", "merged_bedrmod.py")},
     }
     provenance["code_sha256"]["nase_runtime.py"] = sha(PACKAGE.parent / "nase_runtime.py")
     if enhanced:
@@ -262,8 +255,6 @@ def _search(args, out):
         if not enhanced:
             command += ["-bedrmod_out", str(out / "search.bedrmod"), "-bedrmod_chebi_mapping", str(args.chebi_mapping)]
             files += ("search.bedrmod",)
-        # Native bedRMod requires a registered, chemically specific MODOMICS
-        # name. The enhanced workflow exports ambiguity-aware BEDs from OMS.
         record = run(command + command_overrides, out / "search.log", env=env)
         if enhanced:
             if acquisition == "profile":
@@ -283,7 +274,6 @@ def _search(args, out):
         if sha(projection / name) != digest:
             raise ValueError(f"Projection report changed: {name}")
     summary = manifest["summary"][sample_id]
-    summary.setdefault("accepted_spectra", 0)
     completion = {"summary": summary, "projection_manifest_sha256": sha(manifest_path)}
     if enhanced:
         completion["rescoring"] = neonase.scoring_summary(out / "search.log")

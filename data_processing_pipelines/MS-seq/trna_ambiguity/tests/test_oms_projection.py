@@ -4,7 +4,6 @@ $Maintainer: Sam Wein $
 $Authors: Sam Wein $
 """
 from contextlib import closing
-import csv
 import json
 from pathlib import Path
 import sqlite3
@@ -45,7 +44,7 @@ class OMSProjectionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "requires fdr:cutoff=1"):
                 validate_search_profile(profile)
 
-    def test_projection_preserves_ambiguity_and_counts_spectra(self):
+    def test_projection_collapses_members_and_preserves_scored_matches(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             members = root / "members.fasta"
@@ -79,7 +78,7 @@ class OMSProjectionTests(unittest.TestCase):
                         (parent_id, processing_step_order, score_type_id, score);
                     INSERT INTO ID_ObservationMatch_AppliedProcessingStep VALUES
                         (1,1,1,20), (1,2,2,0.01), (2,1,1,20), (2,2,2,0.01),
-                        (3,1,1,20), (4,1,1,20), (4,2,2,0.01);
+                        (3,1,1,20), (4,1,1,20), (4,2,2,0.25);
                 """)
 
             cli = REFERENCE.parent / "phase_exports.py"
@@ -91,18 +90,14 @@ class OMSProjectionTests(unittest.TestCase):
                                      check=True, capture_output=True, text=True)
             self.assertNotIn("Figure 6C", default.stdout)
             self.assertFalse((out / "phase3").exists())
-            with (out / "merged_site_frequencies_pooled.tsv").open() as stream:
-                site = next(csv.DictReader(stream, delimiter="\t"))
-            self.assertEqual(site["eligible_observations"], "2")
-            self.assertEqual(site["modified_observations"], "1")
-            self.assertEqual(site["modified_fraction"], "0.5")
-            with (out / "samples/example/spectrum_evidence.tsv").open() as stream:
-                spectra = {row["spectrum"]: row for row in csv.DictReader(stream, delimiter="\t")}
-            self.assertEqual(spectra["first"]["cluster_status"], "within_group_ambiguous")
-            self.assertEqual(spectra["first"]["site_status"], "resolved")
-            self.assertEqual(spectra["second"]["cluster_status"], "ambiguous_with_unassigned")
-            self.assertEqual(spectra["second"]["site_status"], "cluster_unresolved")
-            self.assertTrue((out / "phase2/MS_tRNA.bed").is_file())
+            self.assertEqual({p.name for p in out.iterdir()}, {"example.bedrmod", "projection_manifest.json"})
+            rows = [r.split("\t") for r in (out / "example.bedrmod").read_text().splitlines()
+                    if not r.startswith("#")]
+            self.assertEqual(len(rows), 9)
+            self.assertTrue(all(len(r) == 14 and r[0] == "hs_tRNAExample" and r[11:] == ["1","1","3"]
+                                for r in rows))
+            self.assertCountEqual([(r[3], r[4], r[10]) for r in rows if r[1] == "0"],
+                                  [("21891", "0.01", "67")]*2 + [("16335", "0.25", "33")])
             figure = root / "figure"
             optional = subprocess.run([*command, "--figure6c", "--output-dir", str(figure)],
                                       check=True, capture_output=True, text=True)

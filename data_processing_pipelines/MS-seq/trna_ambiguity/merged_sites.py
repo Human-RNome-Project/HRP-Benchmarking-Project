@@ -4,15 +4,12 @@
 $Maintainer: Sam Wein $
 $Authors: Sam Wein $
 """
-from collections import Counter, defaultdict
 from dataclasses import dataclass
 import json
 import math
-from pathlib import Path
 import re
 
-from trna_groups import (json_cell, read_matches, spectrum_evidence,
-                         unique_object, write_tsv)
+from trna_groups import unique_object
 
 
 @dataclass(frozen=True)
@@ -125,125 +122,3 @@ def resolve_sites(alignments):
             status = 'resolved' if len(details) == 1 else 'resolved_presence_ambiguous_label'
         yield dict(merged_position=position, site_status=status, observed_states=details,
                    supporting_alignments=len(supporting), total_alignments=len(candidates))
-
-
-MAPPING_COLUMNS = ('sample', 'spectrum', 'observation_id', 'match_id', 'sequence', 'charge',
-                   'score', 'psm_q', 'oligo_q', 'is_top', 'accepted_spectrum', 'cluster_status',
-                   'reference_member', 'gene_aliases_json', 'cluster', 'start_0based', 'end_exclusive',
-                   'reference_fragment', 'positions_as_supplied_json', 'usable_merged_positions_json')
-SPECTRUM_COLUMNS = ('sample', 'spectrum', 'observation_id', 'accepted', 'psm_q', 'cluster_status',
-                    'clusters_json', 'unassigned_members_json', 'members_json', 'top_oligos_json',
-                    'site_status', 'resolved_sites', 'unresolved_sites', 'ambiguous_label_sites', 'has_unprojected_residues')
-SITE_COLUMNS = ('sample', 'spectrum', 'observation_id', 'cluster', 'merged_position', 'site_status',
-                'observed_base_and_labels_json', 'supporting_alignments', 'total_alignments')
-FREQUENCY_COLUMNS = ('sample', 'cluster', 'merged_position', 'merged_reference_base', 'member_base',
-                     'eligible_observations', 'modified_observations', 'unmodified_observations',
-                     'modified_fraction', 'counts_by_reported_modification_label_json',
-                     'ambiguous_modification_label_observations')
-
-
-def frequency_rows(sample, counts, coordinates):
-    for (group, position, base), state in sorted(counts.items()):
-        denominator = sum(state.values())
-        labels = {code: state[code] for code in sorted(code for code in state if code)}
-        yield dict(sample=sample, cluster=group, merged_position=position,
-                   merged_reference_base=coordinates.merged[group][position-1], member_base=base,
-                   eligible_observations=denominator, modified_observations=denominator-state[''],
-                   unmodified_observations=state[''], modified_fraction=(denominator-state[''])/denominator,
-                   counts_by_reported_modification_label_json=json_cell(labels),
-                   ambiguous_modification_label_observations=state[None])
-
-
-def report_sample(directory, sample, sequences, mapping, coordinates, cutoff, *, oms=None, report_dir=None):
-    oms = directory/'search.oms' if oms is None else oms
-    records, _, higher = read_matches(oms,sequences,mapping,allow_unassigned=True)
-    evidence = spectrum_evidence(records,cutoff,higher)
-    items = {item['key']: item for item in evidence}
-    report = directory/'merged_sites' if report_dir is None else report_dir
-    report.mkdir(parents=True, exist_ok=True)
-    frequencies, cluster_counts = defaultdict(Counter), defaultdict(Counter)
-    summary, spectra, sites, individual = Counter(), [], [], []
-    top_projections = defaultdict(dict)
-    for record in records:
-        key = (record['input_file_id'], record['observation_id'])
-        item = items[key]
-        top = record['score'] == item['score']
-        for place in record['mappings']:
-            aligned = project_match(record,place,sequences,coordinates)
-            member, start, end = place['member'], place['start'], place['end']
-            if item['accepted'] and top:
-                # Identical matches at a different charge or isotope use one placement.
-                top_projections[key][(record['sequence'],member,start,end)] = aligned
-            individual.append(dict(sample=sample, spectrum=record['spectrum_ref'],
-                observation_id=record['observation_id'], match_id=record['id'], sequence=record['sequence'],
-                charge=record['charge'], score=record['score'], psm_q=record['q_value'],
-                oligo_q=record.get('oligo_q_value'), is_top=int(top), accepted_spectrum=int(item['accepted']),
-                cluster_status=item['status'], reference_member=member, gene_aliases_json=json_cell(member.split('=')),
-                cluster=place['group'], start_0based=start, end_exclusive=end,
-                reference_fragment=sequences[member][start:end],
-                positions_as_supplied_json=json_cell([r.projected_as_supplied for r in aligned]),
-                usable_merged_positions_json=json_cell([r.position for r in aligned])))
-    for item in evidence:
-        first = item['top'][0]
-        accepted = item['accepted']
-        cluster_resolved = len(item['groups']) == 1 and not item['unassigned']
-        resolved = unresolved = ambiguous_label = 0
-        unprojected = False
-        status = 'below_cutoff_or_unscored'
-        if accepted:
-            summary['accepted_spectra'] += 1
-            summary['accepted_cluster_specific'] += cluster_resolved
-            summary['accepted_cross_cluster'] += len(item['groups']) > 1
-            summary['accepted_any_unassigned'] += bool(item['unassigned'])
-            summary['accepted_unassigned_only'] += not item['groups']
-            for group in item['groups']:
-                cluster_counts[group]['compatible'] += 1
-                cluster_counts[group]['specific'] += cluster_resolved
-            status = 'cluster_unresolved'
-        if accepted and cluster_resolved:
-            group = item['groups'][0]
-            alignments = list(top_projections[item['key']].values())
-            unprojected = any(r.position is None for alignment in alignments for r in alignment)
-            for site in resolve_sites(alignments):
-                details = site['observed_states']
-                if site['site_status'].startswith('resolved'):
-                    base, code = details[0]
-                    if len(details) > 1:
-                        code = None
-                        ambiguous_label += 1
-                    frequencies[(group,site['merged_position'],base)][code] += 1
-                    resolved += 1
-                else:
-                    unresolved += 1
-                sites.append(dict(sample=sample, spectrum=first['spectrum_ref'], observation_id=first['observation_id'],
-                    cluster=group, merged_position=site['merged_position'], site_status=site['site_status'],
-                    observed_base_and_labels_json=json_cell(details), supporting_alignments=site['supporting_alignments'],
-                    total_alignments=site['total_alignments']))
-            status = ('unresolved' if not resolved else
-                      'partially_resolved' if unresolved or unprojected else 'resolved')
-            summary['accepted_cluster_specific_with_site_ambiguity'] += status != 'resolved'
-        summary['resolved_site_observations'] += resolved
-        summary['unresolved_site_observations'] += unresolved
-        summary['ambiguous_label_site_observations'] += ambiguous_label
-        spectra.append(dict(sample=sample, spectrum=first['spectrum_ref'], observation_id=first['observation_id'],
-            accepted=int(accepted), psm_q=item['q_value'], cluster_status=item['status'],
-            clusters_json=json_cell(item['groups']), unassigned_members_json=json_cell(item['unassigned']),
-            members_json=json_cell(item['members']), top_oligos_json=json_cell(sorted({r['sequence'] for r in item['top']})),
-            site_status=status, resolved_sites=resolved, unresolved_sites=unresolved,
-            ambiguous_label_sites=ambiguous_label, has_unprojected_residues=int(unprojected)))
-    write_tsv(report/'individual_mappings.tsv', MAPPING_COLUMNS, individual)
-    write_tsv(report/'spectrum_evidence.tsv', SPECTRUM_COLUMNS, spectra)
-    write_tsv(report/'site_observations.tsv', SITE_COLUMNS, sites)
-    write_tsv(report/'merged_site_frequencies.tsv', FREQUENCY_COLUMNS, frequency_rows(sample,frequencies,coordinates))
-    cluster_columns = ('cluster','compatible_spectra','cluster_specific_spectra')
-    write_tsv(report/'cluster_evidence.tsv', cluster_columns, [
-        dict(cluster=group, compatible_spectra=cluster_counts[group]['compatible'],
-             cluster_specific_spectra=cluster_counts[group]['specific']) for group in sorted(coordinates.merged)])
-    summary['target_matched_spectra'] = len(evidence)
-    summary['site_base_rows'] = len(frequencies)
-    summary['modification_positive_site_base_rows'] = sum(sum(c.values())>c[''] for c in frequencies.values())
-    summary['accepted_spectra_all_top_oligo_q_le_005'] = len({
-        item['key'] for item in evidence if item['accepted'] and all(
-            r.get('oligo_q_value') is not None and r['oligo_q_value']<=.05 for r in item['top'])})
-    summary['oligo_q_exported_matches'] = sum(r.get('oligo_q_value') is not None for r in records)
-    return summary, frequencies

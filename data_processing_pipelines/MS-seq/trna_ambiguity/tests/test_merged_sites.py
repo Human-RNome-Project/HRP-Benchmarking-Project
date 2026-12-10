@@ -5,12 +5,24 @@ $Authors: Sam Wein $
 """
 import unittest
 
+from merged_bedrmod import placements
 from merged_sites import Coordinates, Residue, parse_residues, project_match, resolve_sites
 from test_trna_groups import match
 from trna_groups import spectrum_evidence
 
 
 class MergedSiteTests(unittest.TestCase):
+    def test_merged_placements_count_loci_and_skip_only_missing_residues(self):
+        sequences = dict(a="ACG", b="ACG", c="ACG", other="ACG")
+        coords = Coordinates({"g": "ACGACG"}, {"a": [1,None,3], "b": [1,None,3], "c": [4,5,6]}, {})
+        hits = [{"member": name, "group": "g" if name != "other" else None, "start": 0, "end": 3}
+                for name in sequences]
+        observed = placements({"sequence": "AC[m2G]p", "mappings": hits}, sequences, coords)
+        self.assertEqual(observed, {
+            ("g", ((1, "A", "A"), (3, "m2G", "G"))),
+            ("g", ((4, "A", "A"), (5, "C", "C"), (6, "m2G", "G"))),
+        })
+
     def test_unassigned_placement_does_not_make_cluster_specific(self):
         a = match()
         a['mappings'].append({'member':'other','group':None,'start':0,'end':3})

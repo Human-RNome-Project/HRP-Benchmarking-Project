@@ -11,7 +11,7 @@ docker run --rm --network none -v "$PWD":/data localhost/hrp-ms-seq:neonase-1094
 
 Omitting both `--profile` and `--nase-ini` selects `NASE.ini`, which matches profile 001. Choose 008 or 015 explicitly for those acquisitions. Select a custom NeoNASE INI with `--nase-ini`. An optional FASTA supplied positionally or via `--reference-fasta` must match the member and coordinate maps.
 
-The output includes `search.oms`, individual and merged evidence under `projection/samples/` and a Phase 2 input under `projection/phase2/`. Add `--figure6c` to write the optional tracks under `projection/phase3/`. You can also generate them later from saved OMS files with `trna-project --figure6c`. See [profiles and pooling](../trna_ambiguity/README.md#neonase-trna-container) for the full five-recording workflow.
+The command writes `search.oms` and `projection/sample01.bedrmod` for the example above. Each file contains one row per mapped residue, with the original match q-value and placement count. Use [trna-project](../trna_ambiguity/README.md#convert-saved-recordings) to convert saved OMS files without repeating the search. Use `consensus --tRNA` to filter and combine recordings. Figure 6C tracks require `--figure6c`.
 
 ## Reproducing the classic search
 

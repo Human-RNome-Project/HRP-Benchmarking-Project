@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Export tRNA mappings, merged frequencies and the RNOme Phase 2 BED.
+"""Write one merged fragment bedRMod per OMS recording, with optional Figure 6C tracks.
 
 $Maintainer: Sam Wein $
 $Authors: Sam Wein $
 """
 import argparse
-import ast
+import sqlite3
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 import csv
@@ -14,17 +14,13 @@ import json
 from pathlib import Path
 import tempfile
 
-from merged_sites import FREQUENCY_COLUMNS, frequency_rows, load_coordinates, report_sample
-from trna_groups import load_reference, validate_cutoff, write_tsv
+from merged_bedrmod import write_bedrmod
+from merged_sites import load_coordinates, project_match, resolve_sites
+from trna_groups import load_reference, read_matches, spectrum_evidence, validate_cutoff, write_tsv
 
 REFERENCE = Path(__file__).resolve().parent/'reference'
-RENAME_SOURCE = REFERENCE.parent.parent / 'MS_consensus_creation/renaming_functions.py'
+CHEBI = REFERENCE.parent.parent / 'NASE_tRNA/ChEBI_ID_RNA_mods_compatible.csv'
 BED_CORE = 'chrom chromStart chromEnd name score strand thickStart thickEnd itemRgb coverage frequency'
-
-
-def tsv(path):
-    with path.open(newline='') as stream:
-        yield from csv.DictReader(stream, delimiter='\t')
 
 
 def sha(path):
@@ -38,19 +34,6 @@ def phase_label(label):
     return label
 
 
-def load_labels(source):
-    """Use the original RNOME consensus writer's public symbol and ID tables."""
-    tables = {}
-    for node in ast.walk(ast.parse(source.read_text())):
-        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
-            name = node.targets[0].id
-            if name in {'mod_to_symbol', 'mod_to_id'}:
-                tables[name] = ast.literal_eval(node.value)
-    if set(tables) != {'mod_to_symbol', 'mod_to_id'}:
-        raise ValueError(f'RNOME modification label tables are missing in {source}')
-    return tables
-
-
 def rows_for_bed(path, columns, rows, metadata):
     with path.open('w', newline='') as stream:
         stream.write('#fileformat=bedRModv2\n')
@@ -61,10 +44,9 @@ def rows_for_bed(path, columns, rows, metadata):
         csv.writer(stream, delimiter='\t', lineterminator='\n').writerows(rows)
 
 
-def bed_site(group, pos, label, q, count, level, *, phase2=False):
+def bed_site(group, pos, label, q, count, level):
     start = pos - 1
-    score = 1 - q if phase2 else q
-    return (group, start, pos, label, format(score, '.12g'), '+', start, pos, '0,0,0',
+    return (group, start, pos, label, format(q, '.12g'), '+', start, pos, '0,0,0',
             count, format(level, '.12g'))
 
 
@@ -88,47 +70,44 @@ def supports_fragment_coverage(status):
                       'ambiguous_modification_presence'}
 
 
-def read_evidence(report, *, include_fragments=True):
-    accepted = {row['observation_id']: row for row in tsv(report/'spectrum_evidence.tsv')
-                if row['accepted'] == '1'}
-    covered = defaultdict(set)
-    support = {}
-    for row in tsv(report/'site_observations.tsv'):
-        obs = row['observation_id']
-        pos = int(row['merged_position'])
-        # A localization tie can cover a residue without establishing whether
-        # it is modified. Only the latter decision gates modification support.
-        if include_fragments and supports_fragment_coverage(row['site_status']):
-            covered[obs].add(pos)
-        if not row['site_status'].startswith('resolved'):
-            continue
-        states = json.loads(row['observed_base_and_labels_json'])
-        base, label = states[0]
-        if label:
-            # None denotes same-base modified evidence with conflicting labels.
-            key = row['cluster'], pos, base, phase_label(label) if len(states) == 1 else None
-            q = float(accepted[obs]['psm_q'])
-            support[key] = min(q, support.get(key, q))
+def figure_observation(group, alignments, mapping_count, obs, q, counts, support, fragments):
+    """Preserve the manuscript's tied-spectrum rules only for the optional plot."""
+    covered = set()
+    if mapping_count == 1:
+        for site in resolve_sites(alignments):
+            pos = site['merged_position']
+            if supports_fragment_coverage(site['site_status']):
+                covered.add(pos)
+            if site['site_status'].startswith('resolved'):
+                states = site['observed_states']
+                base, label = states[0]
+                code = phase_label(label) if len(states) == 1 else None
+                counts[group, pos, base][code] += 1
+                if label:
+                    key = group, pos, base, code
+                    support[key] = min(q, support.get(key, q))
+    for alignment in alignments:
+        anchors = {r.position: r.base for r in alignment
+                   if r.position is not None and (mapping_count > 1 or r.position in covered)}
+        for left, right in contiguous(anchors):
+            fragments[group, left, right, anchors[left+1], mapping_count][obs] = q
+
+
+def figure_tracks(path, records, higher, sequences, coordinates, cutoff, counts, support):
     fragments = defaultdict(dict)
-    if not include_fragments:
-        return support, fragments
-    for row in tsv(report/'individual_mappings.tsv'):
-        obs, group = row['observation_id'], row['cluster']
-        if row['is_top'] != '1' or obs not in accepted or not group:
+    for item in spectrum_evidence(records, cutoff, higher):
+        if not item['accepted']:
             continue
-        evidence = accepted[obs]
-        mapping_count = (len(json.loads(evidence['clusters_json']))
-                         + len(json.loads(evidence['unassigned_members_json'])))
-        projected = json.loads(row['usable_merged_positions_json'])
-        positions = [pos for pos in projected if pos is not None
-                     and (mapping_count > 1 or pos in covered[obs])]
-        # Split each placement separately so overlaps between different possible
-        # placements never turn into a longer claimed contiguous fragment.
-        anchors = dict(zip(projected, row['reference_fragment'], strict=True))
-        for left, right in contiguous(positions):
-            key = group, left, right, anchors[left+1], mapping_count
-            fragments[key][obs] = float(evidence['psm_q'])
-    return support, fragments
+        mapping_count = len(item['groups']) + len(item['unassigned'])
+        by_group = defaultdict(list)
+        for record in item['top']:
+            for hit in record['mappings']:
+                if hit['group'] is not None:
+                    by_group[hit['group']].append(project_match(record, hit, sequences, coordinates))
+        for group, alignments in by_group.items():
+            figure_observation(group, alignments, mapping_count, item['key'], item['q_value'],
+                               counts, support, fragments)
+    phase3_fragments(path, fragments, cutoff)
 
 
 def phase3_fragments(path, fragments, cutoff):
@@ -147,24 +126,6 @@ def phase3_fragments(path, fragments, cutoff):
         'coverage_policy': 'modification localization ties retain backbone coverage; segment spans are not molecular lengths',
         'multi_mapping': 'possible clusters plus unassigned members; 1 means cluster-specific',
         'psm_q_cutoff': cutoff})
-
-
-def phase2_rows(counts, support, labels):
-    seen = set()
-    for (group, pos, base), state in sorted(counts.items()):
-        codes = Counter()
-        for label, count in state.items():
-            if label:
-                codes[phase_label(label)] += count
-        for label, numerator in sorted(codes.items()):
-            key = group, pos, label
-            if key in seen:
-                raise ValueError(f'Phase 2 cannot identify the member base of multiple calls: {key}')
-            seen.add(key)
-            total = sum(state.values())
-            yield (*bed_site(group, pos, label, support[group, pos, base, label], total,
-                            100*numerator/total, phase2=True),
-                   labels['mod_to_symbol'].get(label) or '.', labels['mod_to_id'].get(label) or '.')
 
 
 def phase3_sites(path, counts, support, cutoff):
@@ -193,64 +154,6 @@ def phase3_sites(path, counts, support, cutoff):
         'rnome_site_overlay': 'MS-only input for Figure 6C; multiple modification labels at one base render as mxA/mxC/mxG/mxU',
         'psm_q_cutoff': cutoff})
     write_tsv(path.with_name('figure6c_omitted_mixed_base_sites.tsv'), ('cluster','merged_position','bases'), omitted)
-
-
-def write_phase2(path, counts, support, labels, cutoff, existing=None):
-    rows = list(phase2_rows(counts,support,labels))
-    if existing is not None:
-        comments, previous = [], []
-        for line in existing.read_text().splitlines():
-            if line.startswith('#'):
-                if not line.startswith(('#fileformat=', '#chrom')):
-                    comments.append(line)
-                continue
-            if not line.strip():
-                continue
-            fields = line.split('\t')
-            if len(fields)!=13:
-                raise ValueError(f'Expected an existing 13-column Phase 2 BED: {existing}')
-            if not fields[0].startswith('hs_tRNA'):
-                previous.append(line)
-        # Keep the existing other-biotype records and header, including any
-        # chemistry definitions. The score annotation below applies to nuclear tRNA.
-        with path.open('w', newline='') as stream:
-            stream.write('#fileformat=bedRModv2\n')
-            stream.writelines(line+'\n' for line in comments)
-            stream.write(f'#rnome_nuclear_tRNA_score=1 - minimum supporting PSM q-value; q <= {cutoff}\n')
-            stream.write('#'+BED_CORE+' single_letter_code mod_id\n')
-            stream.writelines(line+'\n' for line in previous)
-            csv.writer(stream,delimiter='\t',lineterminator='\n').writerows(rows)
-    else:
-        rows_for_bed(path, BED_CORE+' single_letter_code mod_id', rows, {
-            'rnome_nuclear_tRNA_score': '1 - minimum supporting PSM q-value; higher is better',
-            'coverage': 'eligible spectra for the same cluster, position and member base',
-            'frequency': '100 times the fraction carrying this reported modification label',
-            'psm_q_cutoff': cutoff})
-
-
-def export_phases(reports, frequencies, output, coordinates, handler, cutoff, existing=None, *, figure6c=False):
-    phase2, phase3 = output/'phase2', output/'phase3'
-    phase2.mkdir()
-    if figure6c:
-        phase3.mkdir()
-    all_support = {}
-    all_counts = defaultdict(Counter)
-    for sample, report in reports.items():
-        support, fragments = read_evidence(report, include_fragments=figure6c)
-        for key, q in support.items():
-            all_support[key] = min(q, all_support.get(key,q))
-        for key, state in frequencies[sample].items():
-            all_counts[key].update(state)
-        if figure6c:
-            phase3_fragments(phase3/f'{sample}.bed',fragments,cutoff)
-    labels = load_labels(handler)
-    write_phase2(phase2/'MS_tRNA.bed', all_counts, all_support, labels, cutoff)
-    if existing is not None:
-        write_phase2(phase2/'MS_rRNA_tRNA.bed', all_counts, all_support, labels, cutoff, existing)
-    if figure6c:
-        phase3_sites(phase3/'tRNA_with_multimap.bed', all_counts, all_support, cutoff)
-    write_tsv(output/'merged_site_frequencies_pooled.tsv', FREQUENCY_COLUMNS,
-              frequency_rows('all_recordings',all_counts,coordinates))
 
 
 @contextmanager
@@ -290,10 +193,19 @@ def reference_arguments(parser):
     parser.add_argument('--group-to-members', type=Path)
     parser.add_argument('--merged-reference', type=Path, default=REFERENCE/'merged_reference.fasta')
     parser.add_argument('--position-dict', type=Path, default=REFERENCE/'position_dict.json')
-    parser.add_argument('--bed-labels-source', type=Path, default=RENAME_SOURCE)
-    parser.add_argument('--phase2-ms-bed', type=Path, help='Replace nuclear tRNA in an existing combined Phase 2 MS BED')
+    parser.add_argument('--chebi-mapping', type=Path, default=CHEBI)
+    parser.add_argument('--q-cutoff', type=validate_cutoff,
+                        help='Figure 6C only (default 0.05). Use consensus --q-score for bedRMod filtering.')
     parser.add_argument('--figure6c', action='store_true',
                         help='Also write Figure 6C fragment tracks, site overlay and omission report under phase3/')
+
+
+def figure_cutoff(args):
+    if args.figure6c:
+        return 0.05 if args.q_cutoff is None else args.q_cutoff
+    if args.q_cutoff is not None:
+        raise ValueError('--q-cutoff requires --figure6c. Use consensus --q-score to filter bedRMod.')
+    return None
 
 
 def project(samples, output, args):
@@ -303,48 +215,48 @@ def project(samples, output, args):
         raise ValueError('Provide a unique label for each sample')
     oms_files = [path.resolve() for _, path in samples]
     if len(set(oms_files)) != len(oms_files):
-        raise ValueError('Each OMS input can contribute to the pooled report once')
+        raise ValueError('Supply each OMS input only once')
     reverse = args.group_to_members
     if reverse is None and args.member_to_group == REFERENCE/'member_to_group.json':
         reverse = REFERENCE/'group_to_members.json'
     sequences,mapping,_,_ = load_reference(args.reference_fasta,args.member_to_group,reverse,allow_unassigned=True)
     coordinates = load_coordinates(args.merged_reference,args.position_dict,sequences,mapping,verify_terminal_cca=True)
+    cutoff = figure_cutoff(args)
     with staged_output(output) as stage:
-        reports, frequencies, summary = {}, {}, {}
+        summary = {}
+        if args.figure6c:
+            (stage/'phase3').mkdir()
+            counts, support = defaultdict(Counter), {}
         for sample, oms in samples:
-            reports[sample] = stage/'samples'/sample
-            summary[sample], frequencies[sample] = report_sample(
-                oms.parent,sample,sequences,mapping,coordinates,args.q_cutoff,oms=oms,report_dir=reports[sample])
-        export_phases(reports,frequencies,stage,coordinates,args.bed_labels_source,args.q_cutoff,
-                      args.phase2_ms_bed,figure6c=args.figure6c)
-        write_tsv(stage/'unassigned_members.tsv', ('member','sequence'), [
-            dict(member=member,sequence=sequences[member]) for member in sorted(sequences.keys()-mapping.keys())])
-        write_tsv(stage/'uncertain_cca_projections.tsv', ('member','cluster','member_position','supplied_merged_position'), [
-            dict(member=member,cluster=mapping[member],member_position=i+1,
-                 supplied_merged_position=coordinates.positions[member][i])
-            for member, indices in sorted(coordinates.uncertain.items()) for i in sorted(indices)])
-        inputs = [args.reference_fasta,args.member_to_group,args.merged_reference,args.position_dict,
-                  args.bed_labels_source,reverse,args.phase2_ms_bed,*oms_files]
+            records, _, higher = read_matches(oms, sequences, mapping, allow_unassigned=True)
+            summary[sample] = write_bedrmod(stage/f'{sample}.bedrmod', records, sequences,
+                                            coordinates, args.chebi_mapping)
+            if args.figure6c:
+                figure_tracks(stage/'phase3'/f'{sample}.bed', records, higher, sequences,
+                              coordinates, cutoff, counts, support)
+        if args.figure6c:
+            phase3_sites(stage/'phase3/tRNA_with_multimap.bed', counts, support, cutoff)
+        inputs = [args.reference_fasta, args.member_to_group, args.merged_reference,
+                  args.position_dict, args.chebi_mapping, reverse, *oms_files]
         (stage/'projection_manifest.json').write_text(json.dumps({
-            'q_cutoff':args.q_cutoff,'members':len(sequences),'unassigned_members':len(sequences)-len(mapping),
+            'figure6c_q_cutoff':cutoff,'members':len(sequences),'unassigned_members':len(sequences)-len(mapping),
             'clusters':len(coordinates.merged),'figure6c':args.figure6c,'summary':summary,
             'input_sha256':{str(path):sha(path) for path in inputs if path is not None},
             'output_sha256':{str(path.relative_to(stage)):sha(path) for path in sorted(stage.rglob('*')) if path.is_file()}
         }, indent=2)+'\n')
     extra = ' and Figure 6C tracks' if args.figure6c else ''
-    print(f'Wrote Phase 2 and mapping reports{extra} for {len(samples)} samples in {output}')
+    print(f'Wrote merged bedRMod{extra} for {len(samples)} samples in {output}')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', action='append', required=True, type=sample_input, metavar='SAMPLE=OMS')
     parser.add_argument('--output-dir', required=True, type=Path)
-    parser.add_argument('--q-cutoff', type=validate_cutoff, default=0.05)
     reference_arguments(parser)
     args = parser.parse_args()
     try:
         project(args.input,args.output_dir,args)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, sqlite3.Error) as exc:
         parser.exit(2, f'ERROR: {exc}\n')
 
 
