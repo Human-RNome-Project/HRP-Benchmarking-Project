@@ -2,24 +2,22 @@
 
 This directory contains the pipeline modules used to process MS-seq data and identify post-transcriptional RNA modifications across the RNA biotypes rRNA and tRNA. In contrast to the other methods MS-seq technology was not used to analyze poly(A) RNA sequences. With the current technology, the analyzed fragments are too small to align them truthfully to big references, like the whole human transcriptome.
 
-The pipeline is organized into two distinct layers, the Open-MS spectra to sequence mapping and the Consensus creation pipeline, combining aligned fragments and different samples to a consensus modification map.
-
----
+The MS-seq image runs classic NASE for rRNA and NeoNASE for tRNA. Both workflows produce per-recording fragment bedRMod files for the consensus command. For tRNA, coordinates refer to the merged clusters. Figure 6C tracks are optional.
 
 ## Overall Pipeline Architecture
 
-The workflow progresses through the folders in this directory as follows:
-
 ```mermaid
 graph TD
-    A["Raw Data (.mzML)"] --> B["1. OpenMS NucleicAcidSearchEngine (NASE) / NASE_rRNA or NASE_tRNA"]
-    B -->|"Fragment spectra generation + Spectra Matching + Scoring"| C["Aligned Fragments (.bedrmod)"]
-    C --> D["2. MS_consensus_creation"]
-    D -->|"Fragment Overlap + Sample Overlap + Conditional Filtering"| E["Consensus Modification File (.bed) + Statistics Consensus Modification File (.bed)"]
+    A["Raw data (.mzML)"] --> B["rrna or trna-classic"]
+    B --> C["Fragments (.bedrmod)"]
+    C --> D["consensus"]
+    D --> E["Consensus and statistics (.bed)"]
+    A --> F["trna (NeoNASE)"]
+    F --> G["Per-recording matches (.oms)"]
+    G --> H["trna-project"]
+    H --> C
+    H -.->|--figure6c| J["Figure 6C tracks"]
 ```
-
----
-
 
 ## Directory Overview
 
@@ -34,7 +32,7 @@ The folder is divided into five main components:
 ### 2. [`NASE_tRNA/`](NASE_tRNA/) (tRNA-pipeline)
 - **Purpose:** tRNA specific generation of digested fragments and their spectra, matching of these spectra with the sample, scoring of the results 
 - **Key Features:**
-    - Pipeline execution script (see details in [README.md](NASE_rRNA/README.md)).
+    - Pipeline execution script (see details in [README.md](NASE_tRNA/README.md)).
     - Pipeline Specifications for generation of decoy database and general workflow
 
 
@@ -51,45 +49,39 @@ The folder is divided into five main components:
 
 ---
 
-## Getting Started
+## Getting started
 
-1. **Pull the validated MS-seq image**
-
-The versioned image bundles the OpenMS executables, rRNA and tRNA search settings, and all three pipeline scripts. Its short Kaiser rRNA and tRNA bedRMod outputs were byte-identical to the stage 8 references with 28 search threads. The published image is for Linux/amd64. If the GitHub package is private, authenticate to GHCR before pulling it.
+Run the build script from `data_processing_pipelines/MS-seq`. It builds the pinned NeoNASE runtime and the classic OpenMS tools into a single image. The searches can run offline.
 
 ```bash
-HRP_MS_SEQ_IMAGE=ghcr.io/human-rnome-project/hrp-ms-seq:legacy-export-0bd0798-857ad796@sha256:a8ade7b56ec5c2680a6b4aa556f9ee9c446487ba4666586bfe15d8dbbe6e1e88
-docker pull "$HRP_MS_SEQ_IMAGE"
+./docker/build-neonase.sh
+HRP_MS_SEQ_IMAGE=localhost/hrp-ms-seq:neonase-10945
+docker run --rm --network none -v "$PWD":/data "$HRP_MS_SEQ_IMAGE" rrna \
+    /data/rrna.mzML /data/rrna.fasta --output-dir /data/results/rRNA
+docker run --rm --network none -v "$PWD":/data "$HRP_MS_SEQ_IMAGE" trna \
+    /data/trna.mzML --profile 001 --sample-id sample01 --output-dir /data/results/sample01
 ```
 
-To rebuild locally instead, use the pinned OpenMS base in the [`Dockerfile`](Dockerfile) and the bundled INIs:
+| Command | Search engine | Settings and outputs |
+| --- | --- | --- |
+| [`rrna`](NASE_rRNA/README.md) | Classic NASE | Defaults to `NASE_rRNA/NASE.ini` (001, 15/14 ppm). Writes fragment bedRMod. |
+| [`trna`](NASE_tRNA/README.md) | NeoNASE | Defaults to `NASE_tRNA/NASE.ini` (001, 10/10 ppm). Use `--profile 008` or `--profile 015` for the other acquisitions. Writes OMS and `projection/<sample>.bedrmod`. |
+| [`trna-project`](trna_ambiguity/README.md#convert-saved-recordings) | Reads saved OMS files | Exports a separate merged bedRMod per recording. Add `--figure6c` for optional plot tracks. |
+| `trna-classic` | Classic NASE | Earlier tRNA workflow with a supplied FASTA. Uses `NASE_tRNA/classic/NASE.ini` and writes fragment bedRMod. |
+| `trna-merged-classic` | Classic NASE | Uses the 260-member mature reference. Use `--min-coverage 0` for the classic merged benchmark. |
+| [`consensus`](MS_consensus_creation/README.md) | Reads fragment bedRMod | Writes consensus and statistics BEDs for the supplied samples. |
+
+The command selects the search engine. The classic INIs use 80% backbone coverage. The NeoNASE presets disable that cutoff. Tolerances are precursor/fragment in ppm. Both engines use the RNase-aware DecoyDatabase with an RNA profile.
+
+`trna-merged` and `trna-neonase` are aliases for `trna`. Use a separate output directory per recording and convert saved OMS files with [these instructions](trna_ambiguity/README.md). The default tRNA command uses the bundled mature reference. For the earlier two-positional-argument workflow with a standalone FASTA, use `trna-classic`.
+
+### Classic image
+
+Building the [base Dockerfile](Dockerfile) alone creates a classic-only image. Use `./docker/build-neonase.sh` for NeoNASE tRNA searches. The original published Linux/amd64 image remains available for reproducing historical analyses. Its `trna` command corresponds to `trna-classic` in the new image. A private package requires GHCR authentication.
 
 ```bash
-docker build -t hrp-ms-seq:local .
-HRP_MS_SEQ_IMAGE=hrp-ms-seq:local
+docker pull ghcr.io/human-rnome-project/hrp-ms-seq:legacy-export-0bd0798-857ad796@sha256:a8ade7b56ec5c2680a6b4aa556f9ee9c446487ba4666586bfe15d8dbbe6e1e88
 ```
-
-2. **rRNA/tRNA Processing:** Run the command below or follow the detailed instructions in the [`NASE_rRNA/README.md`](NASE_rRNA/README.md) or [`NASE_tRNA/README.md`](NASE_tRNA/README.md) to get the aligned modified fragments.
-
-```bash
-docker run --rm -v "$PWD":/data "$HRP_MS_SEQ_IMAGE" rrna \
-    /data/sample.mzML /data/ref.fasta \
-    --precursor-tolerance <precursor-tolerance> --product-tolerance <product-tolerance> --output-dir /data/results/rRNA
-
-docker run --rm -v "$PWD":/data "$HRP_MS_SEQ_IMAGE" trna \
-    /data/sample.mzML /data/ref.fasta \
-    --precursor-tolerance <precursor-tolerance> --product-tolerance <product-tolerance> --output-dir /data/results/tRNA
-```
-
-3. **Filtering and Consensus Modifications:** Run the command below or follow the detailed instructions in the [`MS_consensus_creation/README.md`](MS_consensus_creation/README.md) to extract your modifications.
-
-```bash
-docker run --rm -v "$PWD":/data "$HRP_MS_SEQ_IMAGE" consensus \
-    --input-folder /data/samples --out-file /data/consensus.bed
-```
-5. **Help:**
-Run `docker run --rm "$HRP_MS_SEQ_IMAGE" --help` for the full usage message, or pass `bash` as the mode for an interactive shell.
-
 
 ## Paper Data-Availability
 All analyzed samples are available under https://rnome.jgi.lbl.gov/mass_spectrometry/. Corresponding refrences are available under "Add link when available". Which reference, percursor/product-tolerance and further adaptations to the .ini files were used, is documented in the metadatasheet under https://rnome.jgi.lbl.gov/metadata.html HRP_C. Our pipeline only supports .mzML files, in case of other formats (e.g. .mzXML) we refer to the msconvert function of proteowizard (conda install bioconda::proteowizard or https://proteowizard.sourceforge.io/ or https://github.com/ProteoWizard/pwiz).
