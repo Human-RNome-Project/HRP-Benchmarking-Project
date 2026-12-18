@@ -1,0 +1,18 @@
+ARG NEONASE_RUNTIME=localhost/hrp-neonase-runtime:cc966988c282
+ARG CLASSIC_IMAGE=localhost/hrp-ms-seq:classic
+FROM ${NEONASE_RUNTIME} AS runtime
+FROM ${CLASSIC_IMAGE}
+LABEL org.opencontainers.image.source="https://github.com/Human-RNome-Project/HRP-Benchmarking-Project" \
+      org.opencontainers.image.description="RNOme MS-seq with classic workflows and the NeoNASE tRNA profile" \
+      org.openms.neonase.revision="cc966988c282841f407fd269200025fb55d1c1d7"
+COPY --from=runtime /opt/neonase /opt/neonase
+COPY trna_ambiguity/*.py /opt/hrp-ms-seq/trna_ambiguity/
+COPY trna_ambiguity/reference/ /opt/hrp-ms-seq/trna_ambiguity/reference/
+COPY trna_ambiguity/tests/*.py /opt/hrp-ms-seq/trna_ambiguity/tests/
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN cd /opt/neonase && find bin lib share -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > sha256sums
+RUN LD_LIBRARY_PATH=/opt/neonase/lib OPENMS_DATA_PATH=/opt/neonase/share/OpenMS /opt/neonase/bin/NucleicAcidSearchEngine -write_ini /tmp/neonase.ini \
+    && grep -q 'name="route_features"' /tmp/neonase.ini && rm /tmp/neonase.ini \
+    && LD_LIBRARY_PATH=/opt/neonase/lib OPENMS_DATA_PATH=/opt/neonase/share/OpenMS /opt/neonase/bin/PeakPickerHiRes --help >/dev/null \
+    && test -s /opt/neonase/share/OpenMS/SEQUENCES/RNA/human_background_rna.fasta \
+    && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/hrp-ms-seq/trna_ambiguity python3 -m unittest discover -s /opt/hrp-ms-seq/trna_ambiguity/tests

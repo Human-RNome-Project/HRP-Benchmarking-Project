@@ -33,20 +33,31 @@ ENV PATH="/opt/venv/bin:${PATH}"
 RUN pip install --no-cache-dir pandas
 
 WORKDIR /opt/hrp-ms-seq
+ENV CLASSIC_NASE_EXECUTABLE=/opt/OpenMS/bin/NucleicAcidSearchEngine
+COPY nase_runtime.py ./
 COPY MS_consensus_creation/*.py ./MS_consensus_creation/
+COPY MS_consensus_creation/tests/*.py ./MS_consensus_creation/tests/
 COPY NASE_rRNA/ ./NASE_rRNA/
 COPY NASE_tRNA/ ./NASE_tRNA/
+COPY trna_ambiguity/*.py ./trna_ambiguity/
+COPY trna_ambiguity/reference/ ./trna_ambiguity/reference/
+COPY trna_ambiguity/tests/*.py ./trna_ambiguity/tests/
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 RUN chmod +x /usr/local/bin/entrypoint.sh \
     NASE_rRNA/run_rRNA_analysis.py \
     NASE_tRNA/run_tRNA_analysis.py \
+    NASE_tRNA/run_tRNA_classic.py \
     MS_consensus_creation/consensus_creation_main.py
 
 RUN ln -s /opt/hrp-ms-seq/NASE_rRNA/run_rRNA_analysis.py /usr/local/bin/run_rRNA_analysis \
     && ln -s /opt/hrp-ms-seq/NASE_tRNA/run_tRNA_analysis.py /usr/local/bin/run_tRNA_analysis \
     && ln -s /opt/hrp-ms-seq/MS_consensus_creation/consensus_creation_main.py /usr/local/bin/ms-consensus
     
+
+RUN PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s MS_consensus_creation/tests
+RUN PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/opt/hrp-ms-seq/trna_ambiguity \
+    python3 -m unittest discover -s trna_ambiguity/tests
 
 ENTRYPOINT ["entrypoint.sh"]
 CMD ["--help"]
