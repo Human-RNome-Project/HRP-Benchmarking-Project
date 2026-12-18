@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write one merged fragment bedRMod per OMS recording, with optional Figure 6C tracks.
+"""Write one fragment bedRMod per OMS recording, with optional Figure 6C tracks.
 
 $Maintainer: Sam Wein $
 $Authors: Sam Wein $
@@ -9,23 +9,17 @@ import sqlite3
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 import csv
-import hashlib
-import json
+import os
 from pathlib import Path
 import tempfile
 
 from merged_bedrmod import write_bedrmod
-from merged_sites import load_coordinates, project_match, resolve_sites
-from trna_groups import load_reference, read_matches, spectrum_evidence, validate_cutoff, write_tsv
+from merged_sites import Coordinates, load_coordinates, project_match, resolve_sites
+from trna_groups import load_reference, read_fasta, read_matches, spectrum_evidence, validate_cutoff, write_tsv
 
 REFERENCE = Path(__file__).resolve().parent/'reference'
 CHEBI = REFERENCE.parent.parent / 'NASE_tRNA/ChEBI_ID_RNA_mods_compatible.csv'
 BED_CORE = 'chrom chromStart chromEnd name score strand thickStart thickEnd itemRgb coverage frequency'
-
-
-def sha(path):
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def phase_label(label):
@@ -157,22 +151,23 @@ def phase3_sites(path, counts, support, cutoff):
 
 
 @contextmanager
-def staged_output(output):
-    existing = output.exists()
-    if existing and (not output.is_dir() or any(output.iterdir())):
-        raise ValueError(f'Projection output must be a new or empty directory: {output}')
-    output.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='.trna-project-', dir=output if existing else output.parent) as temp:
-        stage = Path(temp)/'results'
-        stage.mkdir()
+def staged_output(output, samples, figure):
+    """Keep partial results private and allow different samples to share a directory."""
+    output.mkdir(parents=True, exist_ok=True)
+    names = [f'{sample}.bedrmod' for sample in samples]
+    if figure:
+        names.append('phase3')
+    for name in names:
+        if (output / name).exists():
+            raise ValueError(f'Output already exists: {output / name}')
+    with tempfile.TemporaryDirectory(prefix='.trna-', dir=output) as temp:
+        stage = Path(temp)
         yield stage
-        if not existing:
-            stage.rename(output)
-        else:
-            # The output may be a container mount point. Publish the completion
-            # manifest after moving the reports into that mounted directory.
-            for path in sorted(stage.iterdir(),key=lambda p:p.name=='projection_manifest.json'):
-                path.rename(output/path.name)
+        for name in names:
+            if name == 'phase3':
+                (stage / name).rename(output / name)
+            else:
+                os.link(stage / name, output / name)
 
 
 def valid_sample(sample):
@@ -188,11 +183,14 @@ def sample_input(value):
 
 
 def reference_arguments(parser):
-    parser.add_argument('--reference-fasta', type=Path, default=REFERENCE/'reference.fasta')
-    parser.add_argument('--member-to-group', type=Path, default=REFERENCE/'member_to_group.json')
-    parser.add_argument('--group-to-members', type=Path)
-    parser.add_argument('--merged-reference', type=Path, default=REFERENCE/'merged_reference.fasta')
-    parser.add_argument('--position-dict', type=Path, default=REFERENCE/'position_dict.json')
+    parser.add_argument('--reference-fasta', type=Path,
+                        help='Individual tRNA FASTA (T is read as U). Default: bundled mature tRNAs.')
+    parser.add_argument('--no-merge', action='store_true',
+                        help='Keep original FASTA IDs and positions, including unassigned tRNAs. Scoring is unchanged.')
+    parser.add_argument('--member-to-group', type=Path, help='JSON mapping each assigned member to its cluster')
+    parser.add_argument('--group-to-members', type=Path, help='Alternative JSON mapping cluster headers to member lists')
+    parser.add_argument('--merged-reference', type=Path, help='Cluster FASTA for coordinate validation')
+    parser.add_argument('--position-dict', type=Path, help='JSON mapping member positions to cluster positions (1-based)')
     parser.add_argument('--chebi-mapping', type=Path, default=CHEBI)
     parser.add_argument('--q-cutoff', type=validate_cutoff,
                         help='Figure 6C only (default 0.05). Use consensus --q-score for bedRMod filtering.')
@@ -208,54 +206,57 @@ def figure_cutoff(args):
     return None
 
 
-def project(samples, output, args):
-    if not samples or any(not valid_sample(sample) for sample, _ in samples):
-        raise ValueError('Provide at least one valid sample label without path separators or the reserved overlay name')
-    if len(samples) != len(dict(samples)):
-        raise ValueError('Provide a unique label for each sample')
-    oms_files = [path.resolve() for _, path in samples]
-    if len(set(oms_files)) != len(oms_files):
-        raise ValueError('Supply each OMS input only once')
-    reverse = args.group_to_members
-    if reverse is None and args.member_to_group == REFERENCE/'member_to_group.json':
-        reverse = REFERENCE/'group_to_members.json'
-    sequences,mapping,_,_ = load_reference(args.reference_fasta,args.member_to_group,reverse,allow_unassigned=True)
-    coordinates = load_coordinates(args.merged_reference,args.position_dict,sequences,mapping,verify_terminal_cca=True)
+def reference_data(args):
+    fasta = args.reference_fasta or REFERENCE / 'reference.fasta'
+    if args.no_merge:
+        if any((args.member_to_group, args.group_to_members, args.merged_reference, args.position_dict, args.figure6c)):
+            raise ValueError('--no-merge cannot be combined with cluster maps, --merged-reference or --figure6c')
+        sequences = read_fasta(fasta)
+        mapping = {name: name for name in sequences}
+        positions = {name: range(1, len(seq) + 1) for name, seq in sequences.items()}
+        return sequences, mapping, Coordinates(sequences, positions, {})
+
+    forward = args.member_to_group
+    if forward is None and args.group_to_members is None:
+        forward = REFERENCE / 'member_to_group.json'
+    sequences, mapping, _, _ = load_reference(fasta, forward, args.group_to_members, allow_unassigned=True)
+    coordinates = load_coordinates(args.merged_reference or REFERENCE / 'merged_reference.fasta',
+                                   args.position_dict or REFERENCE / 'position_dict.json',
+                                   sequences, mapping, verify_terminal_cca=args.figure6c)
+    return sequences, mapping, coordinates
+
+
+def project(samples, stage, args, reference):
+    sequences, mapping, coordinates = reference
     cutoff = figure_cutoff(args)
-    with staged_output(output) as stage:
-        summary = {}
+    if args.figure6c:
+        (stage / 'phase3').mkdir()
+        counts, support = defaultdict(Counter), {}
+    for sample, oms in samples:
+        records, _, higher = read_matches(oms, sequences, mapping, allow_unassigned=True)
+        write_bedrmod(stage / f'{sample}.bedrmod', records, sequences, coordinates, args.chebi_mapping)
         if args.figure6c:
-            (stage/'phase3').mkdir()
-            counts, support = defaultdict(Counter), {}
-        for sample, oms in samples:
-            records, _, higher = read_matches(oms, sequences, mapping, allow_unassigned=True)
-            summary[sample] = write_bedrmod(stage/f'{sample}.bedrmod', records, sequences,
-                                            coordinates, args.chebi_mapping)
-            if args.figure6c:
-                figure_tracks(stage/'phase3'/f'{sample}.bed', records, higher, sequences,
-                              coordinates, cutoff, counts, support)
-        if args.figure6c:
-            phase3_sites(stage/'phase3/tRNA_with_multimap.bed', counts, support, cutoff)
-        inputs = [args.reference_fasta, args.member_to_group, args.merged_reference,
-                  args.position_dict, args.chebi_mapping, reverse, *oms_files]
-        (stage/'projection_manifest.json').write_text(json.dumps({
-            'figure6c_q_cutoff':cutoff,'members':len(sequences),'unassigned_members':len(sequences)-len(mapping),
-            'clusters':len(coordinates.merged),'figure6c':args.figure6c,'summary':summary,
-            'input_sha256':{str(path):sha(path) for path in inputs if path is not None},
-            'output_sha256':{str(path.relative_to(stage)):sha(path) for path in sorted(stage.rglob('*')) if path.is_file()}
-        }, indent=2)+'\n')
-    extra = ' and Figure 6C tracks' if args.figure6c else ''
-    print(f'Wrote merged bedRMod{extra} for {len(samples)} samples in {output}')
+            figure_tracks(stage / 'phase3' / f'{sample}.bed', records, higher, sequences,
+                          coordinates, cutoff, counts, support)
+    if args.figure6c:
+        phase3_sites(stage / 'phase3/tRNA_with_multimap.bed', counts, support, cutoff)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--input', action='append', required=True, type=sample_input, metavar='SAMPLE=OMS')
     parser.add_argument('--output-dir', required=True, type=Path)
     reference_arguments(parser)
     args = parser.parse_args()
     try:
-        project(args.input,args.output_dir,args)
+        if len(args.input) != len(dict(args.input)):
+            raise ValueError('Provide a unique label for each sample')
+        if len({path.resolve() for _, path in args.input}) != len(args.input):
+            raise ValueError('Supply each OMS input only once')
+        with staged_output(args.output_dir, dict(args.input), args.figure6c) as stage:
+            project(args.input, stage, args, reference_data(args))
+        extra = ' and Figure 6C tracks' if args.figure6c else ''
+        print(f'Wrote bedRMod{extra} for {len(args.input)} samples in {args.output_dir}')
     except (ValueError, OSError, sqlite3.Error) as exc:
         parser.exit(2, f'ERROR: {exc}\n')
 

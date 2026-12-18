@@ -90,7 +90,7 @@ class OMSProjectionTests(unittest.TestCase):
                                      check=True, capture_output=True, text=True)
             self.assertNotIn("Figure 6C", default.stdout)
             self.assertFalse((out / "phase3").exists())
-            self.assertEqual({p.name for p in out.iterdir()}, {"example.bedrmod", "projection_manifest.json"})
+            self.assertEqual({p.name for p in out.iterdir()}, {"example.bedrmod"})
             rows = [r.split("\t") for r in (out / "example.bedrmod").read_text().splitlines()
                     if not r.startswith("#")]
             self.assertEqual(len(rows), 9)
@@ -102,18 +102,19 @@ class OMSProjectionTests(unittest.TestCase):
             optional = subprocess.run([*command, "--figure6c", "--output-dir", str(figure)],
                                       check=True, capture_output=True, text=True)
             self.assertIn("Figure 6C", optional.stdout)
-            standard_manifest = json.loads((out / "projection_manifest.json").read_text())
-            figure_manifest = json.loads((figure / "projection_manifest.json").read_text())
-            self.assertFalse(standard_manifest["figure6c"])
-            self.assertTrue(figure_manifest["figure6c"])
-            self.assertEqual(standard_manifest["summary"], figure_manifest["summary"])
-            standard_files = standard_manifest["output_sha256"]
-            figure_files = figure_manifest["output_sha256"]
-            self.assertEqual(set(figure_files) - set(standard_files), {
-                "phase3/example.bed", "phase3/tRNA_with_multimap.bed",
-                "phase3/figure6c_omitted_mixed_base_sites.tsv"})
-            for name, digest in standard_files.items():
-                self.assertEqual(digest, figure_files[name], name)
+            self.assertEqual((out / "example.bedrmod").read_bytes(), (figure / "example.bedrmod").read_bytes())
+            self.assertEqual({p.name for p in (figure / "phase3").iterdir()}, {
+                "example.bed", "tRNA_with_multimap.bed", "figure6c_omitted_mixed_base_sites.tsv"})
+
+            # Retain both member placements at their original coordinates without changing q-values.
+            standalone = root / "standalone"
+            subprocess.run([*command[:6], "--no-merge", "--output-dir", str(standalone)],
+                           check=True, capture_output=True)
+            unmerged = [r.split("\t") for r in (standalone / "example.bedrmod").read_text().splitlines()
+                        if not r.startswith("#")]
+            self.assertEqual(len(unmerged), 15)
+            self.assertCountEqual([(r[0], r[4], r[11]) for r in unmerged if r[1] == "0"],
+                                  [("A", "0.01", "2"), ("B", "0.01", "2")] * 2 + [("A", "0.25", "1")])
 
             # Percolator q-values apply to winners; native route scores decide
             # within-spectrum ties. Annotated background parents are ineligible.

@@ -34,6 +34,7 @@ def check_decoy_ini(path):
     settings = tool_settings(path, "DecoyDatabase")
     if settings.find("ITEM[@name='type'][@value='RNA']") is None:
         raise ValueError(f"{path} must specify DecoyDatabase type RNA for an RNA search")
+    return settings
 
 
 def check_nase_ini(path, *, enhanced=False):

@@ -39,17 +39,13 @@ def write_bedrmod(path, records, sequences, coordinates, chebi_mapping):
                for row in csv.DictReader(stream)}
     total, by_code = Counter(), Counter()
     rows, origins = [], {}
-    stats = dict(scored_matches=0, mapped_matches=0, placements=0)
     for match in records:
         q = match["q_value"]
         if q is None:
             continue
-        stats["scored_matches"] += 1
         mapped = placements(match, sequences, coordinates)
         if not mapped:
             continue
-        stats["mapped_matches"] += 1
-        stats["placements"] += len(mapped)
         intensity = match["precursor_intensity"]
         coverage = max(1, math.floor(intensity + 0.5)) if math.isfinite(intensity) else 1
         for group, residues in mapped:
@@ -79,4 +75,3 @@ def write_bedrmod(path, records, sequences, coordinates, chebi_mapping):
             percent = math.floor(100 * by_code[group, pos, code] / total[group, pos] + 0.5)
             writer.writerow([group, pos-1, pos, ids[code], format(q, ".6g"), "+", pos-1, pos,
                              "0,0,0", coverage, percent, multiplicity, first, last])
-    return dict(stats, rows=len(rows))

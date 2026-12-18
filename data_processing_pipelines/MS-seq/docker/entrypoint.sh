@@ -14,12 +14,12 @@ Modes:
   rrna        Run the rRNA NASE wrapper (NASE_rRNA/run_rRNA_analysis.py)
 EOF
     if [[ -x /opt/neonase/bin/NucleicAcidSearchEngine ]]; then
-        echo "  trna        Write merged fragment bedRMod with NeoNASE (aliases: trna-merged, trna-neonase)"
+        echo "  trna        Run NeoNASE and write one bedRMod. Use --no-merge for individual tRNAs."
     fi
     cat <<'EOF'
   trna-classic         Run classic NASE on a supplied tRNA FASTA and write bedRMod
   trna-merged-classic  Project classic NASE matches onto mature tRNA clusters
-  trna-project Write one merged fragment bedRMod per saved NASE OMS file
+  trna-project Write one bedRMod per saved NASE OMS file
   consensus   Run the consensus creation pipeline (MS_consensus_creation/consensus_creation_main.py)
 
 Add --figure6c to trna, trna-merged-classic or trna-project for Figure 6C tracks.
@@ -34,7 +34,10 @@ Examples:
       --precursor-tolerance 10 --product-tolerance 20 --output-dir /data/results
 
   docker run --rm -v "$PWD":/data image trna /data/sample.mzML \
-      --profile 001 --output-dir /data/results
+      --precursor-tolerance 10 --product-tolerance 20 --output-dir /data/results
+
+  docker run --rm -v "$PWD":/data image trna /data/sample.mzML /data/ref.fasta \
+      --no-merge --nase-ini /data/search.ini --output-dir /data/results
 
   docker run --rm -v "$PWD":/data image consensus \
       --input-folder /data/samples --out-file /data/consensus.bed

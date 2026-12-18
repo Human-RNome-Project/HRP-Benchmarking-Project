@@ -103,3 +103,17 @@ class ReferenceTests(unittest.TestCase):
     def test_duplicate_keys_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "Duplicate JSON"):
             json.loads('{"a":"g1","a":"g2"}', object_pairs_hook=unique_object)
+
+    def test_cluster_headers_and_dna_fasta_from_reference_provider(self):
+        self.fasta.write_text(">rna1=rna2\nACG\n>rna3\nACGT\n")
+        self.reverse.write_text(json.dumps({"chosen_group isoform note": ["rna1=rna2", "rna3"]}))
+        sequences, mapping, _, _ = load_reference(self.fasta, None, self.reverse)
+        self.assertEqual(sequences["rna3"], "ACGU")
+        self.assertEqual(mapping, json.loads(self.forward.read_text()))
+        self.assertIn("ACGT", self.fasta.read_text())
+
+    def test_ambiguous_cluster_assignments_are_rejected(self):
+        for other in ("chosen_group extra", "other_group"):
+            self.reverse.write_text(json.dumps({"chosen_group": ["rna3"], other: ["rna3"]}))
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                load_reference(self.fasta, None, self.reverse)

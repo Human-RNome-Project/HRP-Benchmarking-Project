@@ -5,7 +5,6 @@ $Authors: Sam Wein $
 """
 from collections import Counter
 import os
-import re
 from pathlib import Path
 from xml.parsers import expat
 
@@ -83,14 +82,3 @@ def preparation(counts, explicit):
     if "unknown" in counts:
         raise ValueError("Missing MS2 type annotations. Specify --ms2-type profile or centroid after checking the data.")
     return next(iter(known))
-
-
-def scoring_summary(log):
-    """Report the engine's recorded decision, including rejected Percolator fits."""
-    for line in log.read_text().splitlines():
-        fit = re.search(r"Rescored the best hits of (\d+) spectra \((\d+) decoys\) with Percolator", line)
-        if fit:
-            return {"method": "percolator", "spectrum_winners": int(fit[1]), "decoys": int(fit[2])}
-        if "Using the native search score" in line:
-            return {"method": "native", "reason": line.removeprefix("Warning: ").strip()}
-    return {"method": "no_rescoring_reported"}

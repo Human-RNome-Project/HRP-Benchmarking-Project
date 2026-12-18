@@ -3,10 +3,14 @@
 $Maintainer: Sam Wein $
 $Authors: Sam Wein $
 """
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from container_pipeline import overrides, parser
-from phase_exports import figure_cutoff
+from container_pipeline import overrides, parser, search
+from phase_exports import figure_cutoff, reference_data, staged_output
 
 
 class ContainerInterfaceTests(unittest.TestCase):
@@ -41,6 +45,40 @@ class ContainerInterfaceTests(unittest.TestCase):
                             ("--product-tolerance", "inf"), ("--product-tolerance", "-1"), ("--q-cutoff", "2")]:
             with self.subTest(flag=flag, value=value), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 self.parse(flag, value)
+
+    def test_no_merge_rejects_projection_options(self):
+        for option in (["--figure6c"], ["--position-dict", "pos.json"], ["--group-to-members", "map.json"],
+                       ["--member-to-group", "map.json"], ["--merged-reference", "clusters.fa"]):
+            with self.assertRaisesRegex(ValueError, "--no-merge"):
+                reference_data(self.parse("--no-merge", *option))
+
+    def test_shared_output_does_not_overwrite_results(self):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "other.bedrmod").touch()
+            with staged_output(out, ["sample"], False) as stage:
+                (stage / "sample.bedrmod").write_text("result")
+                (stage / "scratch").touch()
+            with self.assertRaisesRegex(ValueError, "already exists"):
+                with staged_output(out, ["sample"], False):
+                    self.fail("Overwriting an existing result")
+            self.assertEqual({p.name for p in out.iterdir()}, {"other.bedrmod", "sample.bedrmod"})
+            self.assertEqual((out / "sample.bedrmod").read_text(), "result")
+
+    def test_failed_search_cleans_scratch_and_keeps_other_samples(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mzml = root / "example.mzML"
+            mzml.touch()
+            args = parser(enhanced=True).parse_args([str(mzml), "--profile", "008", "--output-dir", tmp])
+            with patch("container_pipeline.executable", return_value="DecoyDatabase"), \
+                    patch("neonase.ms2_types", return_value={"centroid": 1}), \
+                    patch("subprocess.run", side_effect=[None, subprocess.CalledProcessError(1, "NASE")]) as run:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    search(args)
+                command = run.call_args.args[0]
+                self.assertFalse(command[command.index("-db_out") + 1].parent.exists())
+            self.assertEqual(list(root.iterdir()), [mzml])
 
 
 if __name__ == "__main__":

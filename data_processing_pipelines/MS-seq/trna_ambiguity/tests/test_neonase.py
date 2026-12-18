@@ -9,7 +9,7 @@ import unittest
 
 from container_pipeline import PROFILES, overrides, parser, select_neonase_inputs, validate_search_profile
 from nase_runtime import check_decoy_ini, check_nase_ini
-from neonase import ACQUISITIONS, ms2_types, preparation, scoring_summary, PROFILE
+from neonase import ACQUISITIONS, ms2_types, preparation, PROFILE
 
 
 class AcquisitionTests(unittest.TestCase):
@@ -81,10 +81,13 @@ class AcquisitionTests(unittest.TestCase):
     def test_default_and_acquisition_settings(self):
         opts = ["sample.mzML", "--output-dir", "result"]
         cli = parser(enhanced=True)
-        args = cli.parse_args(opts)
+        for incomplete in ([], ["--precursor-tolerance", "10"], ["--product-tolerance", "10"]):
+            with self.assertRaisesRegex(ValueError, "precursor-tolerance"):
+                select_neonase_inputs(cli.parse_args(opts + incomplete))
+        args = cli.parse_args(opts + ["--precursor-tolerance", "0", "--product-tolerance", "7.5"])
         select_neonase_inputs(args)
-        self.assertEqual((args.profile, args.nase_ini), ("001", PROFILE))
-        self.assertEqual(PROFILE.read_bytes(), ACQUISITIONS["001"].read_bytes())
+        self.assertEqual((args.profile, args.nase_ini), (None, PROFILE))
+        self.assertIsNone(check_nase_ini(PROFILE, enhanced=True).find(".//ITEM[@name='mass_tolerance']"))
         for name, precursor, product in [("001", 10, 10), ("008", 10, 15), ("015", 20, 20)]:
             args = cli.parse_args(opts + ["--profile", name])
             select_neonase_inputs(args)
@@ -121,10 +124,10 @@ class AcquisitionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "DecoyDatabase"):
                     check_decoy_ini(path)
 
-    def test_scoring_summary_reports_the_engine_decision(self):
+    def test_explicit_extra_output_is_rejected_before_search(self):
         with TemporaryDirectory() as work:
-            log = Path(work) / "search.log"
-            log.write_text("Rescored the best hits of 1173 spectra (117 decoys) with Percolator.\n")
-            self.assertEqual(scoring_summary(log), {"method":"percolator", "spectrum_winners":1173, "decoys":117})
-            log.write_text("Warning: Percolator's sanity check rejected the learned model. Using the native search score.\n")
-            self.assertEqual(scoring_summary(log)["method"], "native")
+            path = Path(work) / "extra.ini"
+            path.write_text(PROFILE.read_text().replace(
+                '<NODE name="rescoring"', '<ITEM name="log" value="debug.log" type="string"/><NODE name="rescoring"'))
+            with self.assertRaisesRegex(ValueError, "output path for log"):
+                validate_search_profile(path, enhanced=True)

@@ -12,6 +12,7 @@ import json
 import math
 from pathlib import Path
 import sqlite3
+import sys
 
 
 def unique_object(pairs):
@@ -23,14 +24,15 @@ def unique_object(pairs):
     return result
 
 
-def load_reference(fasta, member_to_group, group_to_members=None, *, allow_unassigned=False):
-    """Validate exact FASTA identifiers and both directions of the group map."""
+def read_fasta(fasta):
     sequences = {}
     name = None
     for line in Path(fasta).read_text().splitlines():
         if not line.strip():
             continue
         if line.startswith(">"):
+            if not line[1:].strip():
+                raise ValueError("Missing FASTA identifier")
             name = line[1:].split()[0]
             if name in sequences:
                 raise ValueError(f"Duplicate FASTA identifier: {name}")
@@ -39,10 +41,45 @@ def load_reference(fasta, member_to_group, group_to_members=None, *, allow_unass
             raise ValueError("Sequence before first FASTA header")
         else:
             sequences[name] += line.strip()
-    if not sequences or any(not s or set(s) - set("ACGU") for s in sequences.values()):
-        raise ValueError("Reference must contain nonempty, unmodified A/C/G/U sequences")
-    mapping = json.loads(Path(member_to_group).read_text(), object_pairs_hook=unique_object)
-    if (not isinstance(mapping, dict) or mapping.keys() - sequences.keys()
+    if any("T" in seq for seq in sequences.values()):
+        print(f"Converting T to U for RNA search in {fasta}", file=sys.stderr)
+        sequences = {name: seq.replace("T", "U") for name, seq in sequences.items()}
+    if not sequences or any(not seq or set(seq) - set("ACGU") for seq in sequences.values()):
+        raise ValueError("Reference must contain nonempty, unmodified A/C/G/U or A/C/G/T sequences")
+    return sequences
+
+
+def group_mapping(path):
+    """Read Alex's cluster FASTA headers and lists of member accessions."""
+    groups = json.loads(Path(path).read_text(), object_pairs_hook=unique_object)
+    if not isinstance(groups, dict) or not groups:
+        raise ValueError("Expected a JSON object of cluster names and member lists")
+    mapping, seen = {}, set()
+    for header, members in groups.items():
+        group = header.split()[0] if header.strip() else ""
+        if not group or group in seen:
+            raise ValueError(f"Missing or duplicate cluster ID: {header}")
+        seen.add(group)
+        if not isinstance(members, list) or not members:
+            raise ValueError(f"Invalid member list for {group}")
+        for member in members:
+            if not isinstance(member, str) or not member or member in mapping:
+                raise ValueError(f"Invalid or duplicate member in {group}: {member}")
+            mapping[member] = group
+    return mapping
+
+
+def load_reference(fasta, member_to_group, group_to_members=None, *, allow_unassigned=False):
+    """Accept either direction of the group map and check both when provided."""
+    sequences = read_fasta(fasta)
+    reverse = group_mapping(group_to_members) if group_to_members is not None else None
+    if member_to_group is None:
+        mapping = reverse
+    else:
+        mapping = json.loads(Path(member_to_group).read_text(), object_pairs_hook=unique_object)
+        if reverse is not None and reverse != mapping:
+            raise ValueError("Reverse mapping disagrees with member-to-group mapping")
+    if (not isinstance(mapping, dict) or not mapping or mapping.keys() - sequences.keys()
             or (not allow_unassigned and mapping.keys() != sequences.keys())):
         raise ValueError("Group mapping keys must match the FASTA identifiers exactly")
     if any(not isinstance(g, str) or not g or any(c in g for c in "\t\n\r;|") for g in mapping.values()):
@@ -56,15 +93,6 @@ def load_reference(fasta, member_to_group, group_to_members=None, *, allow_unass
             if alias in aliases:
                 raise ValueError(f"Duplicate individual tRNA identifier: {alias}")
             aliases[alias] = member
-    if group_to_members is not None:
-        reverse = json.loads(Path(group_to_members).read_text(), object_pairs_hook=unique_object)
-        if not isinstance(reverse, dict) or set(reverse) != set(groups):
-            raise ValueError("Reverse mapping has different group names")
-        for group, members in reverse.items():
-            if not isinstance(members, list) or any(not isinstance(m, str) for m in members):
-                raise ValueError(f"Invalid member list for {group}")
-            if len(members) != len(set(members)) or set(members) != set(groups[group]):
-                raise ValueError(f"Reverse mapping disagrees for {group}")
     return sequences, mapping, dict(groups), aliases
 
 
