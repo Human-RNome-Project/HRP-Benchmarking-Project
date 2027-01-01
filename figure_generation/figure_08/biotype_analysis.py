@@ -29,57 +29,59 @@ import matplotlib.pyplot as plt
 
 
 gene_type_colors = {
-    # Protein-coding — deep forest greens
-    "protein_coding": "#2E5E3A",
-    "TEC":            "#6B8E5A",
+    # FOCAL: the only two strong colors
+    "lncRNA":         "#0072B2",   # strong blue
+    "snRNA":          "#D55E00",   # vermillion
 
-    # tRNA family — warm earth/bark tones
-    "tRNA":           "#A0522D",
-    "Mt_tRNA":        "#8B4513",
+    # Protein-coding: light greys
+    "protein_coding": "#D9D9D9",
+    "TEC":            "#EDEDED",
 
-    # rRNA family — clay / terracotta
-    "rRNA":           "#C1693C",
-    "Mt_rRNA":        "#9C4A2A",
-    "rRNA_pseudogene":"#D4926A",
-    "18S":            "#E08D5B",
-    "28S":            "#C76B3A",
-    "5.8S":           "#E8A87C",
-    "5S":             "#B5651D",
+    # tRNA family: muted tans
+    "tRNA":           "#C8AD7F",
+    "Mt_tRNA":        "#8C7450",
 
-    # Small/regulatory RNAs — wildflower & moss tones
-    "miRNA":          "#7B68A6",   # lavender
-    "snoRNA":         "#9370B5",   # mauve-violet
-    "snRNA":          "#5D8AA8",   # cornflower
-    "scaRNA":         "#6CA0B5",   # dusty teal
-    "sRNA":           "#88B04B",   # moss green
-    "misc_RNA":       "#A3A847",   # olive
-    "vault_RNA":      "#4F7942",   # fern
-    "ribozyme":       "#3D6B4A",   # pine
-    "lncRNA":         "#4A7C8C",   # slate teal
+    # rRNA family: dark to mid greys
+    "rRNA":           "#333333",
+    "Mt_rRNA":        "#737373",
+    "rRNA_pseudogene":"#B3B3B3",
+    "18S":            "#5E5E5E",
+    "28S":            "#4D4D4D",
+    "5.8S":           "#8C8C8C",
+    "5S":             "#A0A0A0",
 
-    # IG genes — autumn reds/oranges
-    "IG_C_gene":      "#B22222",
-    "IG_V_gene":      "#C1432E",
-    "IG_D_gene":      "#D35438",
-    "IG_J_gene":      "#A83232",
+    # Small/regulatory RNAs
+    "miRNA":          "#009E73",   # green
+    "sRNA":           "#66C2A5",   # light green
+    "snoRNA":         "#F0E442",   # yellow
+    "scaRNA":         "#F7EE8F",   # pale yellow
+    "misc_RNA":       "#CC79A7",   # pink
+    "vault_RNA":      "#E3B5D0",   # pale pink
+    "ribozyme":       "#A85C8A",   # dark pink
 
-    # IG pseudogenes — faded autumn
-    "IG_C_pseudogene":"#D98C7A",
-    "IG_V_pseudogene":"#E0A08F",
-    "IG_J_pseudogene":"#CD9384",
-    "IG_pseudogene":  "#C99182",
+    # IG genes: wine (moved away from snRNA vermillion)
+    "IG_C_gene":      "#5B1A35",
+    "IG_V_gene":      "#74294A",
+    "IG_D_gene":      "#8C3F60",
+    "IG_J_gene":      "#6A2140",
 
-    # TR genes — golden / amber
+    # IG pseudogenes: faded wine
+    "IG_C_pseudogene":"#BF94A5",
+    "IG_V_pseudogene":"#CBA6B5",
+    "IG_J_pseudogene":"#B58799",
+    "IG_pseudogene":  "#C39CAC",
+
+    # TR genes: golden / amber (unchanged)
     "TR_C_gene":      "#DAA520",
     "TR_V_gene":      "#E0B23A",
     "TR_D_gene":      "#C99700",
     "TR_J_gene":      "#EAC54F",
 
-    # TR pseudogenes — muted gold
+    # TR pseudogenes: muted gold (unchanged)
     "TR_V_pseudogene":"#D4BC72",
     "TR_J_pseudogene":"#CBB76A",
 
-    # General pseudogenes — stone / lichen greys
+    # General pseudogenes: stone / lichen greys (unchanged)
     "processed_pseudogene":              "#9A9B7A",
     "unprocessed_pseudogene":            "#8A8B6C",
     "transcribed_processed_pseudogene":  "#A8A98A",
@@ -88,13 +90,13 @@ gene_type_colors = {
     "unitary_pseudogene":                "#90916F",
     "translated_processed_pseudogene":   "#A0A17E",
 
-    # Other 
-    "artifact":       "#6E6E6E",   # neutral grey
+    # Other
+    "artifact":       "#6E6E6E",   # neutral grey (unchanged)
+    "other":          "#FFFFFF",   # new: needs an outline, see below
 }
 
-
 #%%
-
+figure_base = "/global/cfs/cdirs/m5243/final_bedRmods/ont/figures/"
 base = "/global/cfs/cdirs/m5243/final_bedRmods/ont/read_count_tables/"
 
 HRP_A_001_001_df = pd.read_csv(base + "HRP_A_001_native_polyA_RNA_001.merged.aligned.sorted.tsv",sep = "\t", header=0, comment="#")
@@ -159,7 +161,7 @@ merged_counts_and_gtf_df =  pd.merge(cpm,gtf_df_selection,left_on=cpm.index, rig
 pd.set_option('display.float_format', '{:.6f}'.format)
 source_table = merged_counts_and_gtf_df.groupby("gene_type").sum().drop(columns=["gene_id", "gene_name", "key_0"]).sort_values(by="combined", ascending=False)
 source_table = (source_table / 1000000) * 100
-source_table.to_csv(base + "gene_type_composition_polyA_combined_only.tsv", sep="\t",index=True, header=True)
+source_table.to_csv(figure_base + "gene_type_composition_polyA_combined_only.tsv", sep="\t",index=True, header=True)
 
 #%%
 
@@ -214,7 +216,7 @@ ax.legend(title="Biotype", bbox_to_anchor=(1.01, 1), loc="upper left")
 
 plt.tight_layout()
 
-plt.savefig(base + "Figure1_gene_type_composition_combined_only_CPMS.pdf", format="pdf", bbox_inches="tight")
+plt.savefig(figure_base + "Figure1_gene_type_composition_combined_only_CPMS.pdf", format="pdf", bbox_inches="tight")
 
 plt.show()
 
@@ -257,9 +259,9 @@ ax.set_ylabel("Sample")
 ax.set_xlim(0, 1)
 ax.legend(title="Biotype", bbox_to_anchor=(1.01, 1), loc="upper left")
 
-plt.savefig("Figure1_gene_type_composition.png", dpi=300, bbox_inches="tight")
-plt.savefig("Figure1_gene_type_composition.svg", format="svg", bbox_inches="tight")
-plt.savefig("Figure1_gene_type_composition_CPMS.pdf", format="pdf", bbox_inches="tight")
+plt.savefig(figure_base + "Figure1_gene_type_composition.png", dpi=300, bbox_inches="tight")
+plt.savefig(figure_base + "Figure1_gene_type_composition.svg", format="svg", bbox_inches="tight")
+plt.savefig(figure_base + "Figure1_gene_type_composition_CPMS.pdf", format="pdf", bbox_inches="tight")
 plt.tight_layout()
 plt.show()
 
@@ -269,7 +271,7 @@ plt.show()
 rRNA
 """
 #%%
-base = "/global/cfs/cdirs/m5243/analysis/unaligned_rRNA_bams/"
+base = "/global/cfs/cdirs/m5243/analysis/ont/unaligned_rRNA_bams/"
 HRP_A_018_1_df = pd.read_csv(base + "native_rRNA_Novoa_Eppendorf_Rep1.merged.aligned.sorted.tsv",sep = "\t", header=0, comment="#")
 HRP_A_018_2_df = pd.read_csv(base + "native_rRNA_Novoa_Eppendorf_Rep2.merged.aligned.sorted.tsv",sep = "\t", header=0, comment="#")
 HRP_A_018_3_df = pd.read_csv(base + "native_rRNA_Novoa_Eppendorf_Rep3.merged.aligned.sorted.tsv",sep = "\t", header=0, comment="#")
@@ -306,7 +308,7 @@ merged = pd.concat(
 
 
 # %%
-gtf_df, gene_body_df = dmode.metagene_plot.prepare_gene_body_coverage("/home/stefan/Synology/Data_jamboree/final_bedRmods/ont/unaligned_rRNA_bams/combined_v49_rRNAs.gtf")
+gtf_df, gene_body_df = dmode.metagene_plot.prepare_gene_body_coverage("/global/cfs/cdirs/m5243/analysis/ont/unaligned_rRNA_bams/combined_v49_rRNAs.gtf")
 
 # %%
 print(merged)
@@ -341,7 +343,7 @@ print(merged_counts_and_gtf_df["gene_type"])
 pd.set_option('display.float_format', '{:.6f}'.format)
 source_table = merged_counts_and_gtf_df.groupby("gene_type").sum().drop(columns=["gene_id", "gene_name", "key_0"]).sort_values(by="combined", ascending=False)
 source_table = (source_table / 1000000) * 100
-source_table.to_csv(base + "gene_type_composition_rRNA_combined_only.tsv", sep="\t", index=True, header=True)
+source_table.to_csv(figure_base + "gene_type_composition_rRNA_combined_only.tsv", sep="\t", index=True, header=True)
 
 #%%
 plt.rcParams.update({
@@ -394,7 +396,7 @@ ax.legend(title="Biotype", bbox_to_anchor=(1.01, 1), loc="upper left")
 
 plt.tight_layout()
 plt.show()
-fig.savefig(base + "Figure1_rRNA_biotype_CPMS_single_dataset.pdf", format="pdf")
+fig.savefig(figure_base + "Figure1_rRNA_biotype_CPMS_single_dataset.pdf", format="pdf")
 
 
 # %%
@@ -438,7 +440,7 @@ ax.set_xlabel("Relative composition (CPM / 1M)")
 ax.set_ylabel("Sample")
 ax.set_xlim(0, 1)
 ax.legend(title="Biotype", bbox_to_anchor=(1.01, 1), loc="upper left")
-fig.savefig(base + "Figure1_rRNA_biotype_CPMS.pdf", format="pdf")
+fig.savefig(figure_base + "Figure1_rRNA_biotype_CPMS.pdf", format="pdf")
 
 plt.tight_layout()
 plt.show()
@@ -449,7 +451,7 @@ plt.show()
 tRNA
 """
 #%%
-base = "/global/cfs/cdirs/m5243/analysis/unaligned_rRNA_bams/realigned_bams/"
+base = "/global/cfs/cdirs/m5243/analysis/ont/unaligned_tRNA_bams/realigned_bams/"
 HRP_A_020_1_1_df = pd.read_csv(base + "HRP_A_020_1_native_tRNA_001_final_merge.tsv",sep = "\t", header=0, comment="#")
 HRP_A_020_1_2_df = pd.read_csv(base + "HRP_A_020_1_native_tRNA_002_final_merge.tsv",sep = "\t", header=0, comment="#")
 HRP_A_020_1_3_df = pd.read_csv(base + "HRP_A_020_1_native_tRNA_003_final_merge.tsv",sep = "\t", header=0, comment="#")
@@ -467,7 +469,7 @@ HRP_A_006_1_df = pd.read_csv(base + "native_tRNA_SUP_GERBER_ONT_native_tRNA_fina
 HRP_A_012_1_df = pd.read_csv(base + "native_tRNA_SUP_Soares_ONT_native_tRNA_final_merge.tsv",sep = "\t", header=0, comment="#")
 
 
-combined_df = pd.read_csv(base + "/realigned_bams/combined_dataset_final_merge.tsv",sep = "\t", header=0, comment="#")
+combined_df = pd.read_csv(base + "/combined_dataset_final_merge.tsv",sep = "\t", header=0, comment="#")
 
 # %%
 dfs = {
@@ -497,7 +499,7 @@ merged = pd.concat(
 )
 
 # %%
-gtf_df, gene_body_df = dmode.metagene_plot.prepare_gene_body_coverage("/mnt/data01/stpastore/final_bedRmods/unaligned_tRNA_bams/combined_v49_rRNAs_tRNAs.gtf")
+gtf_df, gene_body_df = dmode.metagene_plot.prepare_gene_body_coverage("/global/cfs/cdirs/m5243/analysis/ont/unaligned_tRNA_bams/combined_v49_rRNAs_tRNAs.gtf")
 
 
 
@@ -609,7 +611,7 @@ pd.set_option('display.float_format', '{:.6f}'.format)
 source_table = merged_counts_and_gtf_df.groupby("gene_type").sum().drop(columns=["gene_id", "gene_name", "key_0"]).sort_values(by="combined", ascending=False)
 source_table = (source_table / 1000000) * 100
 print(source_table)
-source_table.to_csv(base + "/realigned_bams/gene_type_composition_tRNA_combined_only.tsv", sep="\t",index=True, header=True)
+source_table.to_csv(figure_base + "/gene_type_composition_tRNA_combined_only.tsv", sep="\t",index=True, header=True)
 
 
 #%%
@@ -665,7 +667,7 @@ ax.legend(title="Biotype", bbox_to_anchor=(1.01, 1), loc="upper left")
 
 plt.tight_layout()
 plt.show()
-fig.savefig(base + "/realigned_bams/Figure1E_tRNA_biotypes.pdf", format="pdf")
+fig.savefig(figure_base + "/Figure1E_tRNA_biotypes.pdf", format="pdf")
 
 # %%
 sample_cols = [
@@ -723,7 +725,7 @@ ax.legend(title="Biotype", bbox_to_anchor=(1.01, 1), loc="upper left")
 plt.tight_layout()
 plt.show()
 
-fig.savefig(base + "/realigned_bams/Figure1_tRNA_biotype_CPMS.pdf", format="pdf")
+fig.savefig(figure_base + "/Figure1_tRNA_biotype_CPMS.pdf", format="pdf")
 # %%
 distribution_tRNA_df = merged_counts_and_gtf_df[merged_counts_and_gtf_df["gene_type"] == "tRNA"]
 
@@ -918,7 +920,105 @@ ax.set_ylabel("Sample")
 ax.set_xlim(0, 1)
 ax.legend(title="Biotype", bbox_to_anchor=(1.01, 1), loc="upper left")
 
-fig.savefig(base + "/realigned_bams/Figure1_tRNA_anticodon_aminoacid_distribution_CPMS.pdf", format="pdf")
+fig.savefig(figure_base + "/Figure1_tRNA_anticodon_aminoacid_distribution_CPMS.pdf", format="pdf")
 
 
+"""
+polyA, rRNA and tRNA together (combined datasets)
+Append to the end of the script. Uses gene_type_colors and figure_base from above
+and the three source tables that the sections above have already written.
+"""
 # %%
+
+source_files = {
+    "polyA RNA": figure_base + "gene_type_composition_polyA_combined_only.tsv",
+    "rRNA":      figure_base + "gene_type_composition_rRNA_combined_only.tsv",
+    "tRNA":      figure_base + "gene_type_composition_tRNA_combined_only.tsv",
+}
+
+# The sections name the rRNA biotypes differently, so use one name for all three bars
+biotype_names = {
+    "5S": "rRNA", "5.8S": "rRNA", "18S": "rRNA", "28S": "rRNA",
+    "rRNA_5S": "rRNA", "rRNA_5.8S": "rRNA", "rRNA_18S": "rRNA", "rRNA_28S": "rRNA",
+    "mt-12S": "Mt_rRNA", "mt-16S": "Mt_rRNA",
+    "mt-rRNA_12s": "Mt_rRNA", "mt-rRNA_16s": "Mt_rRNA",
+}
+
+#%%
+# Store one source table per dataset, combined column only (% of all assigned reads)
+combined_tables = {}
+for dataset, path in source_files.items():
+    table = pd.read_csv(path, sep="\t", index_col="gene_type")[["combined"]]
+    table = table.rename(columns={"combined": "percent"}).sort_values("percent", ascending=False)
+    out_name = "Figure1_source_table_" + dataset.replace(" ", "_") + "_combined.tsv"
+    table.to_csv(figure_base + out_name, sep="\t")
+    combined_tables[dataset] = table["percent"].groupby(lambda b: biotype_names.get(b, b)).sum()
+    # below 100% means that some counted genes had no match in the GTF used for gene_type
+    print(f"{dataset}: {table['percent'].sum():.2f}% of assigned reads have a gene_type")
+
+#%%
+all_rel = pd.DataFrame(combined_tables).fillna(0)
+all_rel = all_rel.div(all_rel.sum(axis=0), axis=1)      # each bar sums to 1, as in the plots above
+
+# keep gene_types exceeding 1% in at least one dataset, pool the rest as "other"
+is_kept = (all_rel > 0.01).any(axis=1)
+order = all_rel[is_kept].sum(axis=1).sort_values(ascending=False).index
+all_plot = all_rel.loc[order].copy()
+all_plot.loc["other"] = all_rel[~is_kept].sum(axis=0)
+all_plot.index.name = "gene_type"
+
+# exact values drawn in the figure, in %
+(all_plot * 100).to_csv(figure_base + "Figure1_source_table_polyA_rRNA_tRNA_plotted.tsv", sep="\t")
+
+#%%
+plot_style = {
+    "font.size": 20,
+    "axes.labelsize": 28,
+    "xtick.labelsize": 20,
+    "ytick.labelsize": 24,
+    "legend.fontsize": 18,
+    "legend.title_fontsize": 22,
+    "pdf.fonttype": 42,       # text stays editable in Illustrator
+}
+
+# text next to each bar; change here to rename, e.g. "rRNA": "Total RNA"
+bar_labels = {"polyA RNA": "polyA RNA", "rRNA": "rRNA", "tRNA": "tRNA"}
+
+# legend order: biotypes above 1% in the order they appear, top bar first, "other" last
+legend_order = []
+for dataset in all_plot.columns:
+    shares = all_plot[dataset].drop("other").sort_values(ascending=False)
+    legend_order += [b for b in shares.index[shares > 0.01] if b not in legend_order]
+legend_order.append("other")
+
+with plt.rc_context(plot_style):
+    fig, axes = plt.subplots(nrows=len(all_plot.columns), ncols=1, figsize=(16, 9))
+
+    for ax, dataset in zip(axes, all_plot.columns):
+        # largest biotype first within each bar, "other" last
+        shares = all_plot[dataset].drop("other").sort_values(ascending=False)
+        shares["other"] = all_plot.loc["other", dataset]
+        left = 0
+        for biotype, share in shares.items():
+            ax.barh(0, share, left=left, height=0.8,
+                    color=gene_type_colors.get(biotype, "#CCCCCC"),
+                    edgecolor="black", linewidth=0.5)
+            left += share
+        ax.set_xlim(0, 1)
+        ax.set_ylim(-0.55, 0.55)
+        ax.set_yticks([])
+        ax.set_ylabel(bar_labels[dataset], fontsize=24)
+
+    axes[-1].set_xlabel("Relative composition (CPM / 1M)", labelpad=12)
+
+    fig.align_ylabels(axes)
+    fig.tight_layout(h_pad=1.0)      # before the legend, which would widen the gaps
+
+    handles = [plt.Rectangle((0, 0), 1, 1, facecolor=gene_type_colors.get(b, "#CCCCCC"),
+                             edgecolor="black", linewidth=0.5) for b in legend_order]
+    axes[0].legend(handles, legend_order, title="Biotype",
+                   bbox_to_anchor=(1.01, 1), loc="upper left")
+
+    fig.savefig(figure_base + "Figure1_gene_type_composition_polyA_rRNA_tRNA_combined.pdf",
+                format="pdf", bbox_inches="tight")
+    plt.show()
